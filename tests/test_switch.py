@@ -358,6 +358,8 @@ async def test_silent_hvac_switch(mock_vacation_coordinator):
     store.get_settings.return_value = {"silent_hvac_control": True}
     store.async_save_settings = AsyncMock()
     switch = RoomMindSilentHvacSwitch(coordinator)
+    switch.hass = coordinator.hass
+    switch.async_write_ha_state = MagicMock()
     assert switch.unique_id == "roommind_silent_hvac"
     assert switch.entity_id == "switch.roommind_silent_hvac"
     assert switch.icon == "mdi:volume-off"
@@ -370,4 +372,5 @@ async def test_silent_hvac_switch(mock_vacation_coordinator):
     store.async_save_settings.assert_awaited_with({"silent_hvac_control": True})
     await switch.async_turn_off()
     store.async_save_settings.assert_awaited_with({"silent_hvac_control": False})
+    assert switch.async_write_ha_state.call_count == 2
     assert coordinator.async_request_refresh.await_count == 2

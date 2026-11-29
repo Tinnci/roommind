@@ -26,21 +26,39 @@ from ..const import (
 )
 
 SERVICE_SET_CLIMATE_MODE = "set_climate_mode"
+SERVICE_SET_CLIMATE_CONTROL = "set_climate_control"
 SERVICE_SET_OVERRIDE = "set_override"
 SERVICE_CLEAR_OVERRIDE = "clear_override"
 SERVICE_SET_VACATION = "set_vacation"
+SERVICE_SET_SILENT_HVAC = "set_silent_hvac"
 
 _ALL_SERVICES = (
     SERVICE_SET_CLIMATE_MODE,
+    SERVICE_SET_CLIMATE_CONTROL,
     SERVICE_SET_OVERRIDE,
     SERVICE_CLEAR_OVERRIDE,
     SERVICE_SET_VACATION,
+    SERVICE_SET_SILENT_HVAC,
 )
 
 SET_CLIMATE_MODE_SCHEMA = vol.Schema(
     {
         vol.Required("area_id"): str,
         vol.Required("climate_mode"): vol.In(CLIMATE_MODES),
+    }
+)
+
+SET_CLIMATE_CONTROL_SCHEMA = vol.Schema(
+    {
+        vol.Required("enabled"): bool,
+        vol.Optional("area_id"): str,
+    }
+)
+
+SET_SILENT_HVAC_SCHEMA = vol.Schema(
+    {
+        vol.Required("enabled"): bool,
+        vol.Optional("area_id"): str,
     }
 )
 
@@ -172,11 +190,51 @@ async def async_register_services(hass: HomeAssistant) -> None:
         if coordinator:
             await coordinator.async_request_refresh()
 
+    async def _async_apply_boolean_setting(
+        call: ServiceCall,
+        *,
+        global_key: str,
+        room_key: str,
+    ) -> None:
+        store = hass.data.get(DOMAIN, {}).get("store")
+        coordinator = hass.data.get(DOMAIN, {}).get("coordinator")
+        if store is None:
+            raise ServiceValidationError("RoomMind is not initialized")
+        enabled = bool(call.data["enabled"])
+        area_id = call.data.get("area_id")
+        if area_id:
+            if store.get_room(area_id) is None:
+                raise ServiceValidationError(f"Room '{area_id}' not found")
+            await store.async_update_room(area_id, {room_key: enabled})
+        else:
+            await store.async_save_settings({global_key: enabled})
+        if coordinator:
+            update_listeners = getattr(coordinator, "async_update_listeners", None)
+            if callable(update_listeners):
+                update_listeners()
+            await coordinator.async_request_refresh()
+
+    async def _handle_set_climate_control(call: ServiceCall) -> None:
+        await _async_apply_boolean_setting(
+            call,
+            global_key="climate_control_active",
+            room_key="climate_control_enabled",
+        )
+
+    async def _handle_set_silent_hvac(call: ServiceCall) -> None:
+        await _async_apply_boolean_setting(
+            call,
+            global_key="silent_hvac_control",
+            room_key="silent_hvac_control",
+        )
+
     handlers = (
         (SERVICE_SET_CLIMATE_MODE, _handle_set_climate_mode, SET_CLIMATE_MODE_SCHEMA),
+        (SERVICE_SET_CLIMATE_CONTROL, _handle_set_climate_control, SET_CLIMATE_CONTROL_SCHEMA),
         (SERVICE_SET_OVERRIDE, _handle_set_override, SET_OVERRIDE_SCHEMA),
         (SERVICE_CLEAR_OVERRIDE, _handle_clear_override, CLEAR_OVERRIDE_SCHEMA),
         (SERVICE_SET_VACATION, _handle_set_vacation, SET_VACATION_SCHEMA),
+        (SERVICE_SET_SILENT_HVAC, _handle_set_silent_hvac, SET_SILENT_HVAC_SCHEMA),
     )
     has_service = getattr(services, "has_service", None)
     for name, handler, schema in handlers:

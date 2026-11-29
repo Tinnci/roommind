@@ -11,8 +11,10 @@ from homeassistant.exceptions import ServiceValidationError
 from custom_components.roommind.const import DOMAIN, VACATION_SENTINEL_UNTIL
 from custom_components.roommind.services.ha_services import (
     SERVICE_CLEAR_OVERRIDE,
+    SERVICE_SET_CLIMATE_CONTROL,
     SERVICE_SET_CLIMATE_MODE,
     SERVICE_SET_OVERRIDE,
+    SERVICE_SET_SILENT_HVAC,
     SERVICE_SET_VACATION,
     async_register_services,
     async_unregister_services,
@@ -53,9 +55,11 @@ async def test_ha_services_register_execute_and_unregister():
     await async_register_services(hass)
     assert set(registered) == {
         SERVICE_SET_CLIMATE_MODE,
+        SERVICE_SET_CLIMATE_CONTROL,
         SERVICE_SET_OVERRIDE,
         SERVICE_CLEAR_OVERRIDE,
         SERVICE_SET_VACATION,
+        SERVICE_SET_SILENT_HVAC,
     }
 
     await registered[SERVICE_SET_CLIMATE_MODE](SimpleNamespace(data={"area_id": "living", "climate_mode": "dry"}))
@@ -82,6 +86,16 @@ async def test_ha_services_register_execute_and_unregister():
     await registered[SERVICE_SET_VACATION](SimpleNamespace(data={"enabled": False}))
     store.async_save_settings.assert_awaited_with({"vacation_until": None})
 
+    await registered[SERVICE_SET_CLIMATE_CONTROL](SimpleNamespace(data={"enabled": False}))
+    store.async_save_settings.assert_awaited_with({"climate_control_active": False})
+    await registered[SERVICE_SET_CLIMATE_CONTROL](SimpleNamespace(data={"enabled": True, "area_id": "living"}))
+    store.async_update_room.assert_awaited_with("living", {"climate_control_enabled": True})
+
+    await registered[SERVICE_SET_SILENT_HVAC](SimpleNamespace(data={"enabled": True}))
+    store.async_save_settings.assert_awaited_with({"silent_hvac_control": True})
+    await registered[SERVICE_SET_SILENT_HVAC](SimpleNamespace(data={"enabled": False, "area_id": "living"}))
+    store.async_update_room.assert_awaited_with("living", {"silent_hvac_control": False})
+
     # Error handling for unknown room or custom override missing temperature
     with pytest.raises(ServiceValidationError):
         await registered[SERVICE_SET_OVERRIDE](SimpleNamespace(data={"area_id": "living", "override_type": "custom"}))
@@ -89,6 +103,10 @@ async def test_ha_services_register_execute_and_unregister():
     store.get_room.return_value = None
     with pytest.raises(ServiceValidationError):
         await registered[SERVICE_SET_CLIMATE_MODE](SimpleNamespace(data={"area_id": "missing", "climate_mode": "off"}))
+    with pytest.raises(ServiceValidationError):
+        await registered[SERVICE_SET_CLIMATE_CONTROL](SimpleNamespace(data={"enabled": True, "area_id": "missing"}))
+    with pytest.raises(ServiceValidationError):
+        await registered[SERVICE_SET_SILENT_HVAC](SimpleNamespace(data={"enabled": True, "area_id": "missing"}))
 
     await async_unregister_services(hass)
     assert registered == {}

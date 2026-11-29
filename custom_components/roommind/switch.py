@@ -93,17 +93,23 @@ class RoomMindCoverAutoSwitch(CoordinatorEntity, SwitchEntity):
         room = store.get_room(self._area_id)
         return bool(room.get("covers_auto_enabled", False)) if room else False
 
+    async def _async_finish_toggle(self) -> None:
+        """Persist immediate HA state before scheduling coordinator refresh."""
+        if getattr(self, "hass", None) is not None and getattr(self, "entity_id", None):
+            self.async_write_ha_state()
+        await self.coordinator.async_request_refresh()
+
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Enable automatic cover control."""
         store = self.coordinator.hass.data[DOMAIN]["store"]
         await store.async_update_room(self._area_id, {"covers_auto_enabled": True})
-        await self.coordinator.async_request_refresh()
+        await self._async_finish_toggle()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Disable automatic cover control."""
         store = self.coordinator.hass.data[DOMAIN]["store"]
         await store.async_update_room(self._area_id, {"covers_auto_enabled": False})
-        await self.coordinator.async_request_refresh()
+        await self._async_finish_toggle()
 
 
 class RoomMindClimateControlSwitch(CoordinatorEntity, SwitchEntity):
@@ -128,11 +134,15 @@ class RoomMindClimateControlSwitch(CoordinatorEntity, SwitchEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         store = self.coordinator.hass.data[DOMAIN]["store"]
         await store.async_update_room(self._area_id, {"climate_control_enabled": True})
+        if getattr(self, "hass", None) is not None and getattr(self, "entity_id", None):
+            self.async_write_ha_state()
         await self.coordinator.async_request_refresh()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         store = self.coordinator.hass.data[DOMAIN]["store"]
         await store.async_update_room(self._area_id, {"climate_control_enabled": False})
+        if getattr(self, "hass", None) is not None and getattr(self, "entity_id", None):
+            self.async_write_ha_state()
         await self.coordinator.async_request_refresh()
 
 
@@ -168,12 +178,16 @@ class RoomMindVacationSwitch(CoordinatorEntity, SwitchEntity):
                 "vacation_until": VACATION_SENTINEL_UNTIL,
             }
         )
+        if getattr(self, "hass", None) is not None and getattr(self, "entity_id", None):
+            self.async_write_ha_state()
         await self.coordinator.async_request_refresh()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Deactivate vacation mode."""
         store = self.coordinator.hass.data[DOMAIN]["store"]
         await store.async_save_settings({"vacation_until": None})
+        if getattr(self, "hass", None) is not None and getattr(self, "entity_id", None):
+            self.async_write_ha_state()
         await self.coordinator.async_request_refresh()
 
 
@@ -201,12 +215,16 @@ class RoomMindGlobalClimateControlSwitch(CoordinatorEntity, SwitchEntity):
         """Enable whole-home RoomMind climate control."""
         store = self.coordinator.hass.data[DOMAIN]["store"]
         await store.async_save_settings({"climate_control_active": True})
+        if getattr(self, "hass", None) is not None and getattr(self, "entity_id", None):
+            self.async_write_ha_state()
         await self.coordinator.async_request_refresh()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Suspend whole-home RoomMind climate control."""
         store = self.coordinator.hass.data[DOMAIN]["store"]
         await store.async_save_settings({"climate_control_active": False})
+        if getattr(self, "hass", None) is not None and getattr(self, "entity_id", None):
+            self.async_write_ha_state()
         await self.coordinator.async_request_refresh()
 
 
@@ -234,10 +252,14 @@ class RoomMindSilentHvacSwitch(CoordinatorEntity, SwitchEntity):
         """Enable 24/7 silent HVAC control globally."""
         store = self.coordinator.hass.data[DOMAIN]["store"]
         await store.async_save_settings({"silent_hvac_control": True})
+        if getattr(self, "hass", None) is not None and getattr(self, "entity_id", None):
+            self.async_write_ha_state()
         await self.coordinator.async_request_refresh()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Disable 24/7 silent HVAC control globally."""
         store = self.coordinator.hass.data[DOMAIN]["store"]
         await store.async_save_settings({"silent_hvac_control": False})
+        if getattr(self, "hass", None) is not None and getattr(self, "entity_id", None):
+            self.async_write_ha_state()
         await self.coordinator.async_request_refresh()

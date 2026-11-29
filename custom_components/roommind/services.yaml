@@ -108,3 +108,37 @@ set_vacation:
           max: 8760
           step: 1
           unit_of_measurement: "h"
+
+set_climate_control:
+  name: Set automatic climate control
+  description: Enable or suspend RoomMind automatic climate adjustments globally or for one room without directly turning physical HVAC units on or off.
+  fields:
+    enabled:
+      name: Enabled
+      description: Turn automatic RoomMind climate control on or off.
+      required: true
+      selector:
+        boolean:
+    area_id:
+      name: Room area ID
+      description: Optional Home Assistant area ID. Leave unset to toggle the whole-home RoomMind master switch.
+      required: false
+      selector:
+        area:
+
+set_silent_hvac:
+  name: Set 24/7 silent HVAC control
+  description: Keep HVAC acoustic beeps muted 24/7 during RoomMind adjustments globally or for one room.
+  fields:
+    enabled:
+      name: Enabled
+      description: Turn 24/7 silent HVAC control on or off.
+      required: true
+      selector:
+        boolean:
+    area_id:
+      name: Room area ID
+      description: Optional Home Assistant area ID. Leave unset to toggle whole-home 24/7 silent HVAC mode.
+      required: false
+      selector:
+        area:
