@@ -150,6 +150,7 @@ async def test_list_rooms_empty(ws_hass, store, connection):
             "control_mode": "bangbang",
             "optimizer_strategy": "greedy",
             "climate_control_active": True,
+            "silent_hvac_control": False,
             "presence_enabled": False,
             "presence_persons": [],
             "presence_away_action": "eco",

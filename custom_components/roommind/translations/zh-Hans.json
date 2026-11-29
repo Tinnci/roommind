@@ -73,6 +73,9 @@
       },
       "vacation_mode": {
         "name": "度假模式"
+      },
+      "silent_hvac": {
+        "name": "静音暖通控制"
       }
     },
     "select": {

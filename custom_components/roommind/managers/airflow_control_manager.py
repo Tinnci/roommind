@@ -280,6 +280,17 @@ class AirflowControlManager:
                 entity_id,
             )
             return False
+        if entity_id:
+            ent_state = self.hass.states.get(entity_id)
+            if ent_state is not None and str(ent_state.state) in ("unavailable", "unknown"):
+                _LOGGER.debug(
+                    "Room '%s': skipping airflow %s.%s on unavailable entity '%s'",
+                    area_id,
+                    domain,
+                    service,
+                    entity_id,
+                )
+                return False
         cache_key = (entity_id, service)
         signature = tuple(sorted(data.items()))
         if self._last_commands.get(cache_key) == signature:

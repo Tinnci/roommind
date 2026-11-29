@@ -45,6 +45,7 @@ async def async_setup_entry(
     entities: list[SwitchEntity] = [
         RoomMindVacationSwitch(coordinator),
         RoomMindGlobalClimateControlSwitch(coordinator),
+        RoomMindSilentHvacSwitch(coordinator),
     ]
 
     rooms = store.get_rooms()
@@ -206,4 +207,37 @@ class RoomMindGlobalClimateControlSwitch(CoordinatorEntity, SwitchEntity):
         """Suspend whole-home RoomMind climate control."""
         store = self.coordinator.hass.data[DOMAIN]["store"]
         await store.async_save_settings({"climate_control_active": False})
+        await self.coordinator.async_request_refresh()
+
+
+class RoomMindSilentHvacSwitch(CoordinatorEntity, SwitchEntity):
+    """Master switch to keep HVAC acoustic beeps muted 24/7 during RoomMind control."""
+
+    _attr_has_entity_name = True
+
+    def __init__(self, coordinator: RoomMindCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{DOMAIN}_silent_hvac"
+        self._attr_translation_key = "silent_hvac"
+        self._attr_device_info = hub_device_info()
+        self._attr_icon = "mdi:volume-off"
+        self.entity_id = f"switch.{DOMAIN}_silent_hvac"
+
+    @property
+    def is_on(self) -> bool:
+        """Return True when whole-home 24/7 silent HVAC mode is active."""
+        store = self.coordinator.hass.data[DOMAIN]["store"]
+        settings = store.get_settings()
+        return bool(settings.get("silent_hvac_control", False))
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Enable 24/7 silent HVAC control globally."""
+        store = self.coordinator.hass.data[DOMAIN]["store"]
+        await store.async_save_settings({"silent_hvac_control": True})
+        await self.coordinator.async_request_refresh()
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Disable 24/7 silent HVAC control globally."""
+        store = self.coordinator.hass.data[DOMAIN]["store"]
+        await store.async_save_settings({"silent_hvac_control": False})
         await self.coordinator.async_request_refresh()

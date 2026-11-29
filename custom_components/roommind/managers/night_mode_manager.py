@@ -45,7 +45,13 @@ class NightModeManager:
         self._ledger = actuation_ledger if actuation_ledger is not None else ActuationLedger()
 
     async def async_apply(
-        self, area_id: str, room: dict, *, active: bool, observations: EntitySnapshots | None = None
+        self,
+        area_id: str,
+        room: dict,
+        *,
+        active: bool,
+        observations: EntitySnapshots | None = None,
+        silent_hvac: bool = False,
     ) -> list[dict[str, Any]]:
         """Submit accessories using observations captured before any room actuation."""
         configs = [
@@ -56,17 +62,32 @@ class NightModeManager:
         if observations is None:
             observations = capture_entity_snapshots(self.hass, (config["entity_id"] for config in configs))
         # Mute sound first: even a display command can otherwise cause a beep.
-        if active:
+        if active or silent_hvac:
             configs.sort(key=lambda config: config.get("role") not in {"beeper", "sound"})
         statuses = []
         for config in configs:
+            is_beeper = config.get("role") in {"beeper", "sound"}
+            silent_override = bool(silent_hvac and is_beeper)
+            item_active = True if silent_override else active
             statuses.append(
-                await self._apply_one(area_id, config, observations.get(config["entity_id"]), active=active)
+                await self._apply_one(
+                    area_id,
+                    config,
+                    observations.get(config["entity_id"]),
+                    active=item_active,
+                    silent_override=silent_override,
+                )
             )
         return statuses
 
     async def _apply_one(
-        self, area_id: str, config: dict[str, Any], state: EntitySnapshot | None, *, active: bool
+        self,
+        area_id: str,
+        config: dict[str, Any],
+        state: EntitySnapshot | None,
+        *,
+        active: bool,
+        silent_override: bool = False,
     ) -> dict[str, Any]:
         entity_id = str(config["entity_id"])
         domain = entity_id.partition(".")[0]
@@ -107,7 +128,12 @@ class NightModeManager:
             status.update(outcome="unsupported" if reason == "unsupported_domain" else "skipped", skip_reason=reason)
             return status
         status["target_value"] = target
-        if active and config.get("restore_after_night", True) and not state.attributes.get("assumed_state"):
+        if (
+            active
+            and not silent_override
+            and config.get("restore_after_night", True)
+            and not state.attributes.get("assumed_state")
+        ):
             self._previous_values.setdefault(entity_id, state.state)
             status["previous_value"] = self._previous_values[entity_id]
 

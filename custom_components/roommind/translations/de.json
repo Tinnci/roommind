@@ -73,6 +73,9 @@
       },
       "vacation_mode": {
         "name": "Urlaubsmodus"
+      },
+      "silent_hvac": {
+        "name": "Leise HLK-Steuerung"
       }
     },
     "select": {

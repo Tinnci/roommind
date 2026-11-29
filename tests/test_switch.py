@@ -13,6 +13,7 @@ from custom_components.roommind.switch import (
     RoomMindClimateControlSwitch,
     RoomMindCoverAutoSwitch,
     RoomMindGlobalClimateControlSwitch,
+    RoomMindSilentHvacSwitch,
     RoomMindVacationSwitch,
     async_setup_entry,
     create_room_climate_control_switches,
@@ -136,9 +137,10 @@ async def test_async_setup_entry_creates_entities_for_rooms_with_covers():
     )
     async_add_entities.assert_called_once()
     entities = async_add_entities.call_args[0][0]
-    assert len(entities) == 4
+    assert len(entities) == 5
     assert isinstance(entities[0], RoomMindVacationSwitch)
     assert isinstance(entities[1], RoomMindGlobalClimateControlSwitch)
+    assert isinstance(entities[2], RoomMindSilentHvacSwitch)
     climate_switches = [e for e in entities if isinstance(e, RoomMindClimateControlSwitch)]
     cover_switches = [e for e in entities if isinstance(e, RoomMindCoverAutoSwitch)]
     assert len(climate_switches) == 1
@@ -166,9 +168,10 @@ async def test_async_setup_entry_no_covers_still_creates_global_switches():
 
     async_add_entities.assert_called_once()
     entities = async_add_entities.call_args[0][0]
-    assert len(entities) == 2
+    assert len(entities) == 3
     assert isinstance(entities[0], RoomMindVacationSwitch)
     assert isinstance(entities[1], RoomMindGlobalClimateControlSwitch)
+    assert isinstance(entities[2], RoomMindSilentHvacSwitch)
 
 
 @pytest.fixture
@@ -346,4 +349,25 @@ async def test_global_climate_control_switch(mock_vacation_coordinator):
     store.async_save_settings.assert_awaited_with({"climate_control_active": True})
     await switch.async_turn_off()
     store.async_save_settings.assert_awaited_with({"climate_control_active": False})
+    assert coordinator.async_request_refresh.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_silent_hvac_switch(mock_vacation_coordinator):
+    coordinator, store = mock_vacation_coordinator
+    store.get_settings.return_value = {"silent_hvac_control": True}
+    store.async_save_settings = AsyncMock()
+    switch = RoomMindSilentHvacSwitch(coordinator)
+    assert switch.unique_id == "roommind_silent_hvac"
+    assert switch.entity_id == "switch.roommind_silent_hvac"
+    assert switch.icon == "mdi:volume-off"
+    assert switch.is_on is True
+
+    store.get_settings.return_value = {}
+    assert switch.is_on is False
+
+    await switch.async_turn_on()
+    store.async_save_settings.assert_awaited_with({"silent_hvac_control": True})
+    await switch.async_turn_off()
+    store.async_save_settings.assert_awaited_with({"silent_hvac_control": False})
     assert coordinator.async_request_refresh.await_count == 2

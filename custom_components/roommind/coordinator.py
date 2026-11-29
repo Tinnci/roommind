@@ -107,6 +107,7 @@ from .managers.price_manager import PriceManager
 from .managers.residual_heat_tracker import ResidualHeatSimulationState, ResidualHeatTracker
 from .managers.room_coupling_manager import RoomCouplingManager
 from .managers.sensor_fusion_manager import SensorFusionManager
+from .managers.silent_hvac_manager import SilentHvacManager
 from .managers.valve_manager import ValveManager
 from .managers.weather_manager import WeatherManager, resolve_weather_entity
 from .managers.window_manager import WindowManager
@@ -395,6 +396,7 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._airflow_control = AirflowControlManager(hass)
         self._hvac_output_observer = HVACOutputObserver(hass)
         self._night_mode_manager = NightModeManager(hass, actuation_ledger=self._actuation_ledger)
+        self._silent_hvac_manager = SilentHvacManager(hass)
         self._room_coupling = RoomCouplingManager()
         self._room_coupling_last_temps: dict[str, tuple[float, float]] = {}
         # Cover/blind automatic control
@@ -2171,10 +2173,21 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 q_residual=control_state["q_residual"],
             )
 
+        room_silent = bool(settings.get("silent_hvac_control", False) or room.get("silent_hvac_control", False))
+        effective_silent = room_silent
+        try:
+            effective_silent = await self._silent_hvac_manager.async_sync_room(area_id, room, room_silent=room_silent)
+        except Exception:  # noqa: BLE001
+            _LOGGER.warning("Room '%s': silent HVAC sync failed", area_id, exc_info=True)
+
         night_control_status: list[dict[str, Any]] = []
         try:
             night_control_status = await self._night_mode_manager.async_apply(
-                area_id, room, active=night_mode_active, observations=observation.actuator_states
+                area_id,
+                room,
+                active=night_mode_active,
+                observations=observation.actuator_states,
+                silent_hvac=effective_silent,
             )
         except Exception:  # noqa: BLE001
             _LOGGER.warning("Room '%s': night-mode accessory control failed", area_id, exc_info=True)
@@ -3134,7 +3147,7 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         registry = er.async_get(self.hass)
 
         # Global entities (not per-room) that should never be cleaned up
-        global_uids = {f"{DOMAIN}_vacation", f"{DOMAIN}_climate_control"}
+        global_uids = {f"{DOMAIN}_vacation", f"{DOMAIN}_climate_control", f"{DOMAIN}_silent_hvac"}
         # Longest area_id first so `wo_shi_2` matches before prefix `wo_shi`.
         sorted_area_ids = sorted(rooms, key=len, reverse=True)
 

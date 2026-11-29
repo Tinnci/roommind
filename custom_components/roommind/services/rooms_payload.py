@@ -232,6 +232,7 @@ def build_rooms_list_payload(
         "control_mode": settings.get("control_mode", DEFAULT_CONTROL_MODE),
         "optimizer_strategy": settings.get("optimizer_strategy", "greedy"),
         "climate_control_active": settings.get("climate_control_active", True),
+        "silent_hvac_control": settings.get("silent_hvac_control", False),
         "presence_enabled": settings.get("presence_enabled", False),
         "presence_persons": settings.get("presence_persons", []),
         "presence_away_action": settings.get("presence_away_action", "eco"),

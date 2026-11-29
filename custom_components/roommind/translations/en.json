@@ -73,6 +73,9 @@
       },
       "vacation_mode": {
         "name": "Vacation mode"
+      },
+      "silent_hvac": {
+        "name": "Silent HVAC control"
       }
     },
     "select": {
