@@ -123,7 +123,22 @@ async def prepare_control_target_plan(
     )
     resolved_at = time.time() if now is None else now
     presence_away = not room.get("ignore_presence", False) and is_presence_away(hass, room, settings)
-    occupancy_vacant = is_room_vacant(hass, room, resolved_at)
+    resolved_local_time = datetime.fromtimestamp(resolved_at, tz=dt_util.DEFAULT_TIME_ZONE)
+    trigger_entity_on = _is_sleep_trigger_active(hass, room.get("sleep_trigger_entity"))
+    phase_status = resolve_sleep_phase(
+        room,
+        now=resolved_local_time,
+        trigger_entity_on=trigger_entity_on,
+        tonight_override=tonight_override,
+    )
+    raw_occupancy_vacant = is_room_vacant(hass, room, resolved_at)
+    sleep_protects_occupancy = bool(
+        tonight_override in ("pre_warm", "sleep")
+        or sleep_device_heating
+        or phase_status.night_active
+        or phase_status.phase in ("pre_warm", "sleep")
+    )
+    occupancy_vacant = raw_occupancy_vacant and not sleep_protects_occupancy
     state = hass.states.get(schedule_entity_id) if schedule_entity_id else None
 
     def converter(value: float) -> float:
@@ -164,14 +179,6 @@ async def prepare_control_target_plan(
         price_signal=price_signal,
     )
 
-    resolved_local_time = datetime.fromtimestamp(resolved_at, tz=dt_util.DEFAULT_TIME_ZONE)
-    trigger_entity_on = _is_sleep_trigger_active(hass, room.get("sleep_trigger_entity"))
-    phase_status = resolve_sleep_phase(
-        room,
-        now=resolved_local_time,
-        trigger_entity_on=trigger_entity_on,
-        tonight_override=tonight_override,
-    )
     night_active = phase_status.night_active
     sleep_ramp_c = max(0.0, float(room.get("sleep_temp_ramp_c") or 0.0))
     coupled_offset_c = max(0.0, float(room.get("sleep_coupled_offset_c") or 0.0))

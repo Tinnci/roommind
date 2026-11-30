@@ -213,6 +213,13 @@ class RoomMindComfortClimate(_RoomMindClimate):
         """Expose comfort policy and evidence without relabeling device settings."""
         live = self._live
         room = self._room
+        settings = self.coordinator.hass.data[DOMAIN]["store"].get_settings()
+        thermal_load = live.get("thermal_load_status") if isinstance(live.get("thermal_load_status"), dict) else {}
+        sleep_status = live.get("sleep_device_status") if isinstance(live.get("sleep_device_status"), dict) else {}
+        get_sleep_override = getattr(self.coordinator, "get_tonight_sleep_override", None)
+        sleep_phase = (
+            get_sleep_override(self._area_id) if callable(get_sleep_override) else None
+        ) or live.get("sleep_phase") or sleep_status.get("phase")
         return {
             "heat_target": live.get("heat_target"),
             "cool_target": live.get("cool_target"),
@@ -221,13 +228,60 @@ class RoomMindComfortClimate(_RoomMindClimate):
             "perceived_temperature": live.get("perceived_temp")
             if self._resolve_current_temperature() is not None
             else None,
+            "climate_mode": room.get("climate_mode", "auto"),
+            "climate_control_enabled": bool(
+                room.get("climate_control_enabled", True) and settings.get("climate_control_active", True)
+            ),
             "override_active": is_override_active(room),
             "override_temperature": room.get("override_temp"),
             "override_until": room.get("override_until"),
             "override_suppressed": live.get("override_suppressed", False),
             "observation_status": live.get("observation_status", "unknown"),
             "dispatch_status": live.get("dispatch_status", "unknown"),
+            "thermal_load_stage": thermal_load.get("stage"),
+            "thermal_load_source": thermal_load.get("source"),
+            "thermal_load_confidence": thermal_load.get("confidence"),
+            "estimated_hvac_action": self._resolve_estimated_hvac_action(live, room, thermal_load),
+            "sleep_phase": sleep_phase,
         }
+
+    def _resolve_estimated_hvac_action(
+        self,
+        live: dict[str, Any],
+        room: dict[str, Any],
+        thermal_load: dict[str, Any],
+    ) -> str | None:
+        """Infer honest soft-observed heating/cooling when hard feedback is absent."""
+        if live.get("observation_status") == "observed":
+            return None
+        stage = thermal_load.get("stage")
+        load_fraction = thermal_load.get("load_fraction")
+        plume_delta = thermal_load.get("plume_delta_c")
+        active_load = bool(
+            stage not in (None, "idle", "unknown")
+            and isinstance(load_fraction, int | float)
+            and float(load_fraction) > 0.05
+        )
+        plume_active = isinstance(plume_delta, int | float) and abs(float(plume_delta)) >= 1.5
+
+        active_ac_modes: set[str] = set()
+        hass = getattr(self.coordinator, "hass", None)
+        if hass is not None:
+            for eid in (*room.get("acs", ()), *(d.get("entity_id") for d in room.get("devices", ()) if isinstance(d, dict))):
+                if not eid:
+                    continue
+                st = hass.states.get(eid)
+                if st is not None and st.state in ("heat", "cool"):
+                    active_ac_modes.add(str(st.state))
+
+        if not (active_load or (plume_active and active_ac_modes)):
+            return None
+        live_mode = str(live.get("mode") or "")
+        if live_mode == "heating" or "heat" in active_ac_modes:
+            return "heating"
+        if live_mode == "cooling" or "cool" in active_ac_modes:
+            return "cooling"
+        return None
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         if preset_mode == "schedule":

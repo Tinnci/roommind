@@ -24,6 +24,7 @@ from ..const import (
     OVERRIDE_TYPES,
     VACATION_SENTINEL_UNTIL,
 )
+from .sleep_service import async_execute_sleep_action
 
 SERVICE_SET_CLIMATE_MODE = "set_climate_mode"
 SERVICE_SET_CLIMATE_CONTROL = "set_climate_control"
@@ -31,6 +32,7 @@ SERVICE_SET_OVERRIDE = "set_override"
 SERVICE_CLEAR_OVERRIDE = "clear_override"
 SERVICE_SET_VACATION = "set_vacation"
 SERVICE_SET_SILENT_HVAC = "set_silent_hvac"
+SERVICE_SLEEP_ACTION = "sleep_action"
 
 _ALL_SERVICES = (
     SERVICE_SET_CLIMATE_MODE,
@@ -39,6 +41,7 @@ _ALL_SERVICES = (
     SERVICE_CLEAR_OVERRIDE,
     SERVICE_SET_VACATION,
     SERVICE_SET_SILENT_HVAC,
+    SERVICE_SLEEP_ACTION,
 )
 
 SET_CLIMATE_MODE_SCHEMA = vol.Schema(
@@ -82,6 +85,27 @@ SET_VACATION_SCHEMA = vol.Schema(
         vol.Required("enabled"): bool,
         vol.Optional("temperature"): vol.All(vol.Coerce(float), vol.Range(min=5.0, max=30.0)),
         vol.Optional("duration_hours"): vol.All(vol.Coerce(float), vol.Range(min=0.0, max=8760.0)),
+    }
+)
+
+SLEEP_ACTION_SCHEMA = vol.Schema(
+    {
+        vol.Required("area_id"): str,
+        vol.Required("action"): vol.In(
+            (
+                "pre_warm",
+                "sleep_now",
+                "skip_tonight",
+                "clear",
+                "set_gears",
+                "toggle_power",
+                "toggle_sleep_switch",
+                "sync_curve",
+            )
+        ),
+        vol.Optional("gear_a"): vol.All(vol.Coerce(int), vol.Range(min=0, max=9)),
+        vol.Optional("gear_b"): vol.All(vol.Coerce(int), vol.Range(min=0, max=9)),
+        vol.Optional("countdown_min"): vol.All(vol.Coerce(int), vol.Range(min=0, max=720)),
     }
 )
 
@@ -228,6 +252,25 @@ async def async_register_services(hass: HomeAssistant) -> None:
             room_key="silent_hvac_control",
         )
 
+    async def _handle_sleep_action(call: ServiceCall) -> None:
+        store = hass.data.get(DOMAIN, {}).get("store")
+        coordinator = hass.data.get(DOMAIN, {}).get("coordinator")
+        if store is None:
+            raise ServiceValidationError("RoomMind is not initialized")
+        area_id = call.data["area_id"]
+        room = store.get_room(area_id)
+        if room is None:
+            raise ServiceValidationError(f"Room '{area_id}' not found")
+        res = await async_execute_sleep_action(
+            hass,
+            room,
+            area_id,
+            dict(call.data),
+            coordinator=coordinator,
+        )
+        if res.get("ok") is False:
+            raise ServiceValidationError(f"Sleep action failed: {res.get('reason', 'unknown')}")
+
     handlers = (
         (SERVICE_SET_CLIMATE_MODE, _handle_set_climate_mode, SET_CLIMATE_MODE_SCHEMA),
         (SERVICE_SET_CLIMATE_CONTROL, _handle_set_climate_control, SET_CLIMATE_CONTROL_SCHEMA),
@@ -235,6 +278,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
         (SERVICE_CLEAR_OVERRIDE, _handle_clear_override, CLEAR_OVERRIDE_SCHEMA),
         (SERVICE_SET_VACATION, _handle_set_vacation, SET_VACATION_SCHEMA),
         (SERVICE_SET_SILENT_HVAC, _handle_set_silent_hvac, SET_SILENT_HVAC_SCHEMA),
+        (SERVICE_SLEEP_ACTION, _handle_sleep_action, SLEEP_ACTION_SCHEMA),
     )
     has_service = getattr(services, "has_service", None)
     for name, handler, schema in handlers:

@@ -16,6 +16,7 @@ from custom_components.roommind.services.ha_services import (
     SERVICE_SET_OVERRIDE,
     SERVICE_SET_SILENT_HVAC,
     SERVICE_SET_VACATION,
+    SERVICE_SLEEP_ACTION,
     async_register_services,
     async_unregister_services,
 )
@@ -60,6 +61,7 @@ async def test_ha_services_register_execute_and_unregister():
         SERVICE_CLEAR_OVERRIDE,
         SERVICE_SET_VACATION,
         SERVICE_SET_SILENT_HVAC,
+        SERVICE_SLEEP_ACTION,
     }
 
     await registered[SERVICE_SET_CLIMATE_MODE](SimpleNamespace(data={"area_id": "living", "climate_mode": "dry"}))
@@ -100,7 +102,12 @@ async def test_ha_services_register_execute_and_unregister():
     with pytest.raises(ServiceValidationError):
         await registered[SERVICE_SET_OVERRIDE](SimpleNamespace(data={"area_id": "living", "override_type": "custom"}))
 
+    await registered[SERVICE_SLEEP_ACTION](SimpleNamespace(data={"area_id": "living", "action": "pre_warm"}))
+    coordinator.set_tonight_sleep_override.assert_called_with("living", "pre_warm")
+
     store.get_room.return_value = None
+    with pytest.raises(ServiceValidationError):
+        await registered[SERVICE_SLEEP_ACTION](SimpleNamespace(data={"area_id": "missing", "action": "pre_warm"}))
     with pytest.raises(ServiceValidationError):
         await registered[SERVICE_SET_CLIMATE_MODE](SimpleNamespace(data={"area_id": "missing", "climate_mode": "off"}))
     with pytest.raises(ServiceValidationError):

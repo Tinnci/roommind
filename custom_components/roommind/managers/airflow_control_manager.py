@@ -11,7 +11,7 @@ from typing import Any
 from homeassistant.components.climate import ClimateEntityFeature
 from homeassistant.core import HomeAssistant
 
-from ..const import make_roommind_context
+from ..const import ROOMMIND_CONTEXT_ID, make_roommind_context
 from .airflow_command_plan import (
     OUTCOME_BLOCKED_BY_MODE,
     AirflowCommandPlan,
@@ -26,6 +26,7 @@ _LOGGER = logging.getLogger(__name__)
 
 OUTCOME_FAILED = "failed"
 COMMAND_LEVEL_TOLERANCE = 0.15
+MANUAL_FAN_HOLDOUT_SECONDS = 3600.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +49,40 @@ class AirflowControlManager:
         self._last_commands: dict[tuple[str, str], tuple[tuple[str, Any], ...]] = {}
         self._roommind_fan_only: set[str] = set()
         self._assumed_commands: dict[str, dict[str, Any]] = {}
+        self._manual_holdout_until: dict[str, float] = {}
+        self._last_commanded_fan_on: dict[str, bool] = {}
+
+    def clear_manual_holdout(self, entity_id: str | None = None) -> None:
+        """Clear manual fan override holdouts for one entity or all entities."""
+        if entity_id is None:
+            self._manual_holdout_until.clear()
+        else:
+            self._manual_holdout_until.pop(entity_id, None)
+
+    def _check_manual_fan_holdout(self, area_id: str, entity_id: str) -> bool:
+        """Detect external fan turn-off and honor temporary manual holdout."""
+        now = time.monotonic()
+        if now < self._manual_holdout_until.get(entity_id, 0.0):
+            return True
+        if self._last_commanded_fan_on.get(entity_id) is not True:
+            return False
+        state = self.hass.states.get(entity_id)
+        if state is None or str(state.state) != "off":
+            return False
+        ctx_parent = getattr(getattr(state, "context", None), "parent_id", None)
+        if ctx_parent == ROOMMIND_CONTEXT_ID:
+            return False
+        self._manual_holdout_until[entity_id] = now + MANUAL_FAN_HOLDOUT_SECONDS
+        self._last_commanded_fan_on[entity_id] = False
+        for key in [k for k in self._last_commands if k[0] == entity_id]:
+            self._last_commands.pop(key, None)
+        _LOGGER.info(
+            "Room '%s': external fan turn-off detected on '%s'; holding airflow automation for %ds",
+            area_id,
+            entity_id,
+            int(MANUAL_FAN_HOLDOUT_SECONDS),
+        )
+        return True
 
     async def async_apply(
         self,
@@ -98,16 +133,24 @@ class AirflowControlManager:
             )
             try:
                 if domain == "fan":
-                    status.update(
-                        await self._apply_fan(
-                            area_id,
-                            entity_id,
-                            config,
-                            target,
-                            fan_speed_policy=policy,
-                            night_cap=effective_night_cap,
-                        )
+                    if self._check_manual_fan_holdout(area_id, entity_id):
+                        status.update({"outcome": OUTCOME_BLOCKED_BY_MODE, "skip_reason": "manual_override_holdout"})
+                        statuses.append(status)
+                        continue
+                    fan_result = await self._apply_fan(
+                        area_id,
+                        entity_id,
+                        config,
+                        target,
+                        fan_speed_policy=policy,
+                        night_cap=effective_night_cap,
                     )
+                    last_svc = str(fan_result.get("last_service") or "").split(".")[-1]
+                    if last_svc in ("turn_on", "set_percentage", "set_preset_mode"):
+                        self._last_commanded_fan_on[entity_id] = target > 0.0
+                    elif last_svc == "turn_off":
+                        self._last_commanded_fan_on[entity_id] = False
+                    status.update(fan_result)
                 elif domain == "climate":
                     status.update(
                         await self._apply_climate(

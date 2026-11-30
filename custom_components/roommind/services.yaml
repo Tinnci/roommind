@@ -142,3 +142,58 @@ set_silent_hvac:
       required: false
       selector:
         area:
+
+sleep_action:
+  name: Execute sleep & heated blanket action
+  description: Trigger a tonight sleep phase override or control a configured heated blanket for a room.
+  fields:
+    area_id:
+      name: Room area ID
+      description: Home Assistant area ID managed by RoomMind.
+      required: true
+      example: wo_shi
+      selector:
+        area:
+    action:
+      name: Sleep action
+      description: Sleep phase override or heated-blanket command to run.
+      required: true
+      selector:
+        select:
+          options:
+            - pre_warm
+            - sleep_now
+            - skip_tonight
+            - clear
+            - set_gears
+            - toggle_power
+            - toggle_sleep_switch
+            - sync_curve
+    gear_a:
+      name: Zone A gear
+      description: Optional target heating gear for Zone A (0-9).
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 9
+          step: 1
+    gear_b:
+      name: Zone B gear
+      description: Optional target heating gear for Zone B (0-9).
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 9
+          step: 1
+    countdown_min:
+      name: Pre-warm countdown (minutes)
+      description: Optional auto-off countdown in minutes for pre-warm or gear updates.
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 720
+          step: 15
+          unit_of_measurement: min
