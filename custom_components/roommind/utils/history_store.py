@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import logging
 import os
+import tempfile
 import time
 from typing import Any
 
@@ -145,19 +146,32 @@ class HistoryStore:
         """Rewrite CSV with current DETAIL_FIELDS header if columns changed."""
         if not os.path.isfile(path):
             return
+        tmp_path: str | None = None
         try:
             with open(path, newline="") as f:
                 reader = csv.DictReader(f)
                 if reader.fieldnames == DETAIL_FIELDS:
                     return
                 rows = list(reader)
-            with open(path, "w", newline="") as f:
-                writer = csv.DictWriter(f, fieldnames=DETAIL_FIELDS, extrasaction="ignore")
+            dir_name = os.path.dirname(path) or "."
+            with tempfile.NamedTemporaryFile(
+                "w", newline="", dir=dir_name, prefix=".migrate_", suffix=".tmp", delete=False
+            ) as tmp:
+                tmp_path = tmp.name
+                writer = csv.DictWriter(tmp, fieldnames=DETAIL_FIELDS, extrasaction="ignore")
                 writer.writeheader()
                 for row in rows:
                     writer.writerow({k: row.get(k, "") for k in DETAIL_FIELDS})
+            os.replace(tmp_path, path)
+            tmp_path = None
         except Exception:  # noqa: BLE001
-            pass
+            _LOGGER.warning("Failed to migrate history CSV header for %s", path, exc_info=True)
+        finally:
+            if tmp_path is not None:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
 
     def record(self, area_id: str, data: dict, timestamp: float | None = None) -> None:
         """Append a data point to the detail CSV."""

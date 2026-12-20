@@ -343,7 +343,11 @@ class CoverOrchestrator:
                 )
                 return max(trajectory)
         except Exception:  # noqa: BLE001
-            pass
+            _LOGGER.debug(
+                "RoomMind %s: Tier 1 cover trajectory prediction failed; falling back to linear model",
+                area_id,
+                exc_info=True,
+            )
 
         # Tier 2: Linear fallback using daily solar peak + cloud forecast.
         # Using the daily peak (instead of current q_solar) computes the initial position

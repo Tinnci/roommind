@@ -6,6 +6,7 @@ import logging
 import time
 from collections.abc import Callable
 from datetime import datetime
+from datetime import time as dt_time
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.util import dt as dt_util
@@ -39,8 +40,8 @@ def find_active_block(schedule_blocks: dict, ts: float) -> dict[str, Any] | None
     for block in day_blocks:
         from_raw = block.get("from", "00:00:00")
         to_raw = block.get("to", "00:00:00")
-        from_time = from_raw if hasattr(from_raw, "hour") else datetime.strptime(str(from_raw), "%H:%M:%S").time()
-        to_time = to_raw if hasattr(to_raw, "hour") else datetime.strptime(str(to_raw), "%H:%M:%S").time()
+        from_time = from_raw if hasattr(from_raw, "hour") else dt_time.fromisoformat(str(from_raw))
+        to_time = to_raw if hasattr(to_raw, "hour") else dt_time.fromisoformat(str(to_raw))
         if from_time <= current_time < to_time:
             return dict(block.get("data", {}))
     return None

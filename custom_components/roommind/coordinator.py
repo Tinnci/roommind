@@ -982,7 +982,7 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             self._pending_predictions[area_id] = round(clamped, 2)
         except Exception:  # noqa: BLE001
-            pass
+            _LOGGER.debug("RoomMind %s: failed to compute pending prediction", area_id, exc_info=True)
 
     async def _async_save_thermal_state(self, store: RoomMindStore) -> bool:
         """Save learned thermal state when its cycle is due."""
@@ -1349,14 +1349,14 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 translation_placeholders={"sensor": sensor_id, "weather": weather_eid},
             )
         except Exception:  # noqa: BLE001
-            pass
+            _LOGGER.debug("Failed to create outdoor_temp_unavailable repair issue", exc_info=True)
 
     def _delete_outdoor_repair_issue(self) -> None:
         """Clear any active outdoor temperature HA Repairs issue safely."""
         try:
             ir.async_delete_issue(self.hass, DOMAIN, "outdoor_temp_unavailable")
         except Exception:  # noqa: BLE001
-            pass
+            _LOGGER.debug("Failed to delete outdoor_temp_unavailable repair issue", exc_info=True)
 
     def _select_airflow_curve(self, room: dict, key: str) -> list[dict[str, float]]:
         """Merge airflow curves from configured climate/HVAC fan devices."""
@@ -3110,7 +3110,7 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if device is not None:
                 device_reg.async_remove_device(device.id)
         except Exception:  # noqa: BLE001
-            pass
+            _LOGGER.debug("RoomMind %s: failed to remove device registry entry", area_id, exc_info=True)
 
         # Clean up in-memory state
         self._window_manager.remove_room(area_id)
