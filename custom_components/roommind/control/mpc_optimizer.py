@@ -77,6 +77,9 @@ class MPCOptimizer:
     can_cool: bool = True
     w_comfort: float = 10.0
     w_energy: float = 1.0
+    w_overshoot_multiplier: float = 2.0
+    w_slew: float = 0.0
+    overshoot_deadband_c: float = 0.3
     min_run_blocks: int = 2  # minimum 2 blocks (10 min) per run
     outdoor_cooling_min: float = 16.0
     outdoor_heating_max: float = 22.0
@@ -489,10 +492,27 @@ class MPCOptimizer:
                 total_cost += self.w_comfort * (comfort_temp - h_tgt) ** 2
             elif comfort_temp > c_tgt:
                 total_cost += self.w_comfort * (comfort_temp - c_tgt) ** 2
-            # else: inside dead band, no comfort cost
+            elif (
+                self.w_overshoot_multiplier > 1.0
+                and action == MODE_HEATING
+                and comfort_temp > h_tgt + self.overshoot_deadband_c
+            ):
+                # Penalize active heating that overshoots the heat target even inside the deadband.
+                overshoot = comfort_temp - (h_tgt + self.overshoot_deadband_c)
+                total_cost += self.w_comfort * (self.w_overshoot_multiplier - 1.0) * overshoot**2
+            elif (
+                self.w_overshoot_multiplier > 1.0
+                and action == MODE_COOLING
+                and comfort_temp < c_tgt - self.overshoot_deadband_c
+            ):
+                undershoot = (c_tgt - self.overshoot_deadband_c) - comfort_temp
+                total_cost += self.w_comfort * (self.w_overshoot_multiplier - 1.0) * undershoot**2
+            # else: inside comfortable dead band, no comfort cost
             # Energy cost: proportional to HVAC power for min_run blocks
             if j < self.min_run_blocks and action != MODE_IDLE:
                 total_cost += self.w_energy * abs(Q) / 1000.0
+            if j == 0 and self.w_slew > 0.0 and action != MODE_IDLE:
+                total_cost += self.w_slew * ((abs(Q) / 1000.0) ** 2)
             if mix_level > 0.0:
                 airflow_energy = self._airflow_power_cost(mix_level)
                 total_cost += self.w_energy * airflow_energy

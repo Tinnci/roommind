@@ -1454,6 +1454,11 @@ class MPCController:
             if self._sensor_fusion is not None:
                 bias = self._sensor_fusion.get_bias(entity_id)
                 learned_bias_c = bias.static_c + bias.active_c * eff_demand
+            dead_time_min = float(device.get("dead_time_minutes") or 0.0)
+            heating_rate_c_per_min: float | None = None
+            if dead_time_min > 0.0:
+                model = self._model_manager.get_model(self._area_id)
+                heating_rate_c_per_min = (model.Q_heat / 60.0) if heating else (-model.Q_cool / 60.0)
             temperature, diag = self._ac_overdrive.plan_setpoint(
                 entity_id,
                 target_c=context.effective_target,
@@ -1465,6 +1470,8 @@ class MPCController:
                 max_offset_c=device.get("max_setpoint_offset_c"),
                 learned_sensor_bias_c=learned_bias_c,
                 regime=self._inverter_regime,
+                heating_rate_c_per_min=heating_rate_c_per_min,
+                dead_time_minutes=dead_time_min,
             )
             self._overdrive_statuses[entity_id] = diag
             return celsius_to_ha_temp(self.hass, round(temperature, 1))

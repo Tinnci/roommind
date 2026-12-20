@@ -87,6 +87,8 @@ class ACOverdriveManager:
         max_offset_c: float | None = None,
         learned_sensor_bias_c: float | None = None,
         regime: str | None = None,
+        heating_rate_c_per_min: float | None = None,
+        dead_time_minutes: float = 0.0,
     ) -> tuple[float, dict[str, Any]]:
         """Compute a bias-compensated, adaptive AC setpoint in Celsius."""
         if room_temp_c is None or not math.isfinite(room_temp_c):
@@ -136,10 +138,22 @@ class ACOverdriveManager:
             learned_sensor_bias_c=learned_sensor_bias_c,
         )
 
+        lag_min = max(0.0, float(dead_time_minutes))
+        projected_temp_c = float(room_temp_c)
+        if lag_min > 0.0 and heating_rate_c_per_min is not None and math.isfinite(heating_rate_c_per_min):
+            if heating:
+                projected_temp_c += max(0.0, float(heating_rate_c_per_min)) * lag_min
+            else:
+                projected_temp_c += min(0.0, float(heating_rate_c_per_min)) * lag_min
+
         if heating:
             intake_comp = max(0.0, intake_bias)
-            signed_err = target_c - room_temp_c
+            signed_err = target_c - projected_temp_c
             room_err = max(0.0, signed_err)
+            if lag_min > 0.0 and signed_err <= 0.3:
+                # Taper intake compensation as the dead-time projection reaches target
+                # to prevent coasting past target on residual coil heat.
+                intake_comp *= max(0.2, min(1.0, (signed_err + 0.5) / 0.8))
             if regime == "cruise":
                 drive = max(-0.2, min(0.5, 0.5 * signed_err))
                 cap = min(limit_c, target_c + effective_max_offset)
@@ -162,8 +176,10 @@ class ACOverdriveManager:
             drive_offset = planned - target_c
         else:
             intake_comp = max(0.0, -intake_bias)
-            signed_err = room_temp_c - target_c
+            signed_err = projected_temp_c - target_c
             room_err = max(0.0, signed_err)
+            if lag_min > 0.0 and signed_err <= 0.3:
+                intake_comp *= max(0.2, min(1.0, (signed_err + 0.5) / 0.8))
             if regime == "cruise":
                 drive = max(-0.2, min(0.5, 0.5 * signed_err))
                 cap = max(limit_c, target_c - effective_max_offset)

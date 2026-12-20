@@ -95,6 +95,72 @@ def test_online_stalled_heating_learns_higher_trim_and_overshoot_backs_off() -> 
     assert overshot.response_gain < stalled.response_gain
 
 
+def test_dead_time_projection_tapers_setpoint_before_overshoot() -> None:
+    """Dead-time lookahead reduces setpoint before reaching target to prevent overshoot."""
+    mgr = ACOverdriveManager()
+    no_lag, _ = mgr.plan_setpoint(
+        "climate.tcl_air_conditioner_2",
+        target_c=23.0,
+        room_temp_c=22.0,
+        ac_internal_temp_c=26.0,
+        demand=1.0,
+        heating=True,
+        limit_c=30.0,
+        max_offset_c=6.0,
+    )
+    with_lag, _ = mgr.plan_setpoint(
+        "climate.tcl_air_conditioner_2",
+        target_c=23.0,
+        room_temp_c=22.0,
+        ac_internal_temp_c=26.0,
+        demand=1.0,
+        heating=True,
+        limit_c=30.0,
+        max_offset_c=6.0,
+        heating_rate_c_per_min=0.18,
+        dead_time_minutes=6.0,
+    )
+    assert with_lag < no_lag
+
+
+def test_estimate_dead_time_and_fopdt_prediction() -> None:
+    """FOPDT dead-time estimator reproduces observed transport lag."""
+    from custom_components.roommind.control.thermal_model import RCModel, estimate_dead_time_minutes
+
+    samples = [
+        (0.0, 15.5),
+        (180.0, 15.5),
+        (360.0, 15.5),
+        (540.0, 16.0),
+        (720.0, 16.6),
+    ]
+    lag = estimate_dead_time_minutes(samples, command_ts=0.0, heating=True)
+    assert lag == 6.0
+
+    model = RCModel(C=1.0, U=0.025, Q_heat=13.0, Q_cool=1.0, dead_time_minutes=6.0)
+    t_lag = model.predict_with_dead_time(15.5, 2.1, 13.0, 6.0, prior_Q_active=0.0)
+    t_no_lag = model.predict(15.5, 2.1, 13.0, 6.0)
+    assert t_lag < t_no_lag
+
+
+def test_mpc_optimizer_penalizes_active_heating_overshoot_inside_deadband() -> None:
+    """Active heating overshoot above heat_target + deadband incurs extra cost."""
+    from custom_components.roommind.const import MODE_HEATING
+    from custom_components.roommind.control.mpc_optimizer import MPCOptimizer
+    from custom_components.roommind.control.thermal_model import RCModel
+
+    model = RCModel(C=1.0, U=0.025, Q_heat=13.0, Q_cool=1.0)
+    opt_sym = MPCOptimizer(model=model, w_overshoot_multiplier=1.0)
+    opt_asym = MPCOptimizer(model=model, w_overshoot_multiplier=2.5)
+    c_sym = opt_sym._evaluate_action(
+        MODE_HEATING, 23.0, 2.0, 23.0, 26.0, [2.0] * 6, [23.0] * 6, [26.0] * 6, 5.0
+    )
+    c_asym = opt_asym._evaluate_action(
+        MODE_HEATING, 23.0, 2.0, 23.0, 26.0, [2.0] * 6, [23.0] * 6, [26.0] * 6, 5.0
+    )
+    assert c_asym > c_sym
+
+
 def test_ac_overdrive_serialization_roundtrip() -> None:
     """Persisted overdrive parameters survive to_dict / from_dict cleanly."""
     mgr = ACOverdriveManager()

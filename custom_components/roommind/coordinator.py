@@ -2745,7 +2745,10 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._mode_on_since.pop(area_id, None)
         self._previous_modes[area_id] = mode
 
-        # Unknown output is surfaced separately from the requested mode.
+        # Surface confirmed soft thermal load delivery (e.g. legacy ACs with hvac_action=None)
+        # so detail logs, EKF predictions, and diagnostics reflect real heating/cooling.
+        if raw_ekf_mode is None and ekf_mode is not None:
+            return ekf_mode, ekf_pf
         return raw_ekf_mode or MODE_IDLE, raw_ekf_pf
 
     def _build_room_state_dict(

@@ -49,6 +49,40 @@ class TemperatureObservation:
 # ---------------------------------------------------------------------------
 
 
+def estimate_dead_time_minutes(
+    samples: Sequence[tuple[float, float]],
+    *,
+    command_ts: float,
+    heating: bool = True,
+    min_lag_min: float = 1.0,
+    max_lag_min: float = 15.0,
+    slope_threshold_c_per_min: float = 0.03,
+) -> float | None:
+    """Estimate FOPDT transport dead time (minutes) from step response samples.
+
+    Args:
+        samples: chronological ``(timestamp_s, room_temp_c)`` measurements.
+        command_ts: unix timestamp when heating/cooling step started.
+        heating: True for heating (+slope), False for cooling (-slope).
+        min_lag_min: ignore noise shorter than this delay.
+        max_lag_min: search ceiling in minutes.
+        slope_threshold_c_per_min: minimum signed slope indicating delivered heat.
+    """
+    sign = 1.0 if heating else -1.0
+    ordered = sorted((ts, temp) for ts, temp in samples if ts >= command_ts and math.isfinite(temp))
+    for (t0, y0), (t1, y1) in zip(ordered, ordered[1:], strict=False):
+        dt_min = (t1 - t0) / 60.0
+        if dt_min <= 0.0:
+            continue
+        lag_min = (t0 - command_ts) / 60.0
+        if lag_min > max_lag_min:
+            return None
+        signed_slope = ((y1 - y0) / dt_min) * sign
+        if lag_min >= min_lag_min and signed_slope >= slope_threshold_c_per_min:
+            return round(lag_min, 2)
+    return None
+
+
 class RCModel:
     """First-order RC thermal model with analytical solution.
 
@@ -80,6 +114,7 @@ class RCModel:
         Q_solar: float = DEFAULT_Q_SOLAR,
         Q_occupancy: float = DEFAULT_Q_OCCUPANCY,
         beta_vent: float = DEFAULT_BETA_VENT,
+        dead_time_minutes: float = 0.0,
     ) -> None:
         self.C = C
         self.U = U
@@ -88,6 +123,7 @@ class RCModel:
         self.Q_solar = Q_solar
         self.Q_occupancy = Q_occupancy
         self.beta_vent = beta_vent
+        self.dead_time_minutes = max(0.0, float(dead_time_minutes))
 
     def predict(
         self,
@@ -147,6 +183,62 @@ class RCModel:
         result = T_eq + (T_room - T_eq) * decay
         # Hard output clamp for safety
         return max(0.0, min(50.0, result))
+
+    def predict_with_dead_time(
+        self,
+        T_room: float,
+        T_outdoor: float,
+        Q_active: float,
+        dt_minutes: float,
+        *,
+        prior_Q_active: float = 0.0,
+        dead_time_minutes: float | None = None,
+        q_solar: float = 0.0,
+        q_residual: float = 0.0,
+        q_occupancy: float = 0.0,
+        q_vent: float = 0.0,
+        coupling_terms: Sequence[dict[str, Any]] | None = None,
+    ) -> float:
+        """Predict room temperature using FOPDT (first-order RC plus transport delay)."""
+        lag = self.dead_time_minutes if dead_time_minutes is None else max(0.0, float(dead_time_minutes))
+        if dt_minutes <= 0 or lag <= 0.0:
+            return self.predict(
+                T_room,
+                T_outdoor,
+                Q_active,
+                dt_minutes,
+                q_solar=q_solar,
+                q_residual=q_residual,
+                q_occupancy=q_occupancy,
+                q_vent=q_vent,
+                coupling_terms=coupling_terms,
+            )
+        lag_step = min(dt_minutes, lag)
+        t_after_lag = self.predict(
+            T_room,
+            T_outdoor,
+            prior_Q_active,
+            lag_step,
+            q_solar=q_solar,
+            q_residual=q_residual,
+            q_occupancy=q_occupancy,
+            q_vent=q_vent,
+            coupling_terms=coupling_terms,
+        )
+        rem_step = dt_minutes - lag_step
+        if rem_step <= 0.0:
+            return t_after_lag
+        return self.predict(
+            t_after_lag,
+            T_outdoor,
+            Q_active,
+            rem_step,
+            q_solar=q_solar,
+            q_residual=q_residual,
+            q_occupancy=q_occupancy,
+            q_vent=q_vent,
+            coupling_terms=coupling_terms,
+        )
 
     def predict_window_open(
         self,
