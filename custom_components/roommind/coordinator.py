@@ -881,7 +881,7 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if area_id in learning_disabled:
                 continue
             current_temp = room_state.get("current_temp")
-            mode = room_state.get("observed_mode", room_state.get("mode", MODE_IDLE))
+            mode = room_state.get("observed_mode") or room_state.get("mode") or MODE_IDLE
             # A pending prediction describes this snapshot, not the next one.
             predicted = self._pending_predictions.pop(area_id, None)
             try:
