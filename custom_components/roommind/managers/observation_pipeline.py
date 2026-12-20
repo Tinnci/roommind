@@ -129,7 +129,7 @@ async def async_store_observation_summaries(
                 )
             )
         except Exception:  # noqa: BLE001
-            _LOGGER.warning("Observed summary derivation failed for '%s' %s", room_id, kind)
+            _LOGGER.warning("Observed summary derivation failed for '%s' %s", room_id, kind, exc_info=True)
 
 
 async def async_store_observed_derivatives(
@@ -166,4 +166,4 @@ async def async_store_observed_derivatives(
             )
         )
     except Exception:  # noqa: BLE001
-        _LOGGER.warning("Thermal episode derivation failed for '%s'", area_id)
+        _LOGGER.warning("Thermal episode derivation failed for '%s'", area_id, exc_info=True)

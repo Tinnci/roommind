@@ -751,7 +751,7 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     list(self._raw_observation_buffer),
                 )
             except Exception:  # noqa: BLE001
-                _LOGGER.warning("Raw observation record failed")
+                _LOGGER.warning("Raw observation record failed", exc_info=True)
 
         await self._async_record_history(
             rooms,
@@ -931,7 +931,7 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     },
                 )
             except Exception:  # noqa: BLE001
-                _LOGGER.warning("History record failed for '%s'", area_id)
+                _LOGGER.warning("History record failed for '%s'", area_id, exc_info=True)
             self._update_pending_prediction(area_id, rooms.get(area_id, {}), room_state)
 
     def _update_pending_prediction(
@@ -1010,7 +1010,7 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 try:
                     await self.hass.async_add_executor_job(self._history_store.rotate, area_id)
                 except Exception:  # noqa: BLE001
-                    _LOGGER.warning("History rotation failed for '%s'", area_id)
+                    _LOGGER.warning("History rotation failed for '%s'", area_id, exc_info=True)
                 await async_store_observed_derivatives(
                     self.hass,
                     self._observation_store,
@@ -1034,7 +1034,7 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self.hass.async_add_executor_job(self._observation_store.prune_raw)
             await self.hass.async_add_executor_job(self._observation_store.prune_derived)
         except Exception:  # noqa: BLE001
-            _LOGGER.warning("Raw observation pruning failed")
+            _LOGGER.warning("Raw observation pruning failed", exc_info=True)
 
     async def _async_maintain_valves(
         self,

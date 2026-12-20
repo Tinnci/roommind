@@ -93,7 +93,7 @@ def _migrate_storage_sync(storage_dir: Path) -> None:
                 new_path.write_text(json.dumps(data, indent=2))
                 _LOGGER.info("Migrated storage key from 'roomsense' to 'roommind'")
         except Exception:  # noqa: BLE001
-            _LOGGER.warning("Failed to migrate storage key")
+            _LOGGER.warning("Failed to migrate storage key", exc_info=True)
     # Migrate history CSV directory
     import shutil
 
