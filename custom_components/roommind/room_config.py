@@ -112,6 +112,7 @@ ROOM_CONFIG_DEFAULTS: dict[str, object] = {
     "preheat_enabled": True,
     "occupancy_eco_enabled": False,
     "occupancy_eco_delay_minutes": DEFAULT_OCCUPANCY_ECO_DELAY_MINUTES,
+    "occupancy_off_delay_minutes": None,
     "co2_sensor": "",
     "co2_threshold": DEFAULT_CO2_THRESHOLD,
     "voc_sensor": "",
@@ -289,6 +290,7 @@ ROOM_CONFIG_SCHEMA: dict[vol.Marker, object] = {
     vol.Optional("preheat_enabled"): bool,
     vol.Optional("occupancy_eco_enabled"): bool,
     vol.Optional("occupancy_eco_delay_minutes"): vol.All(vol.Coerce(int), vol.Range(min=1, max=240)),
+    vol.Optional("occupancy_off_delay_minutes"): vol.Any(None, vol.All(vol.Coerce(int), vol.Range(min=0, max=720))),
     vol.Optional("co2_sensor"): str,
     vol.Optional("co2_threshold"): vol.All(
         vol.Coerce(int), vol.Range(min=MIN_CO2_THRESHOLD, max=MAX_CO2_THRESHOLD)

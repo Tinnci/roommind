@@ -149,25 +149,34 @@ def is_night_mode_active(config: dict[str, Any], now: datetime | None = None) ->
     return bool(config.get("night_mode_enabled", True)) and is_quiet_hours_now(config.get("quiet_hours"), now=now)
 
 
-def apply_sleep_ramp_to_targets(targets: TargetTemps, ramp_c: float) -> TargetTemps:
+def apply_sleep_ramp_to_targets(
+    targets: TargetTemps,
+    ramp_c: float,
+    *,
+    cool_ramp_c: float | None = None,
+) -> TargetTemps:
     """Relax targets at night: slightly cooler heating and warmer cooling."""
-    if ramp_c <= 0:
+    effective_cool_ramp = ramp_c if cool_ramp_c is None else cool_ramp_c
+    if ramp_c <= 0 and effective_cool_ramp <= 0:
         return targets
     return TargetTemps(
-        heat=(targets.heat - ramp_c if targets.heat is not None else None),
-        cool=(targets.cool + ramp_c if targets.cool is not None else None),
+        heat=(targets.heat - ramp_c if targets.heat is not None and ramp_c > 0 else targets.heat),
+        cool=(targets.cool + effective_cool_ramp if targets.cool is not None and effective_cool_ramp > 0 else targets.cool),
     )
 
 
 def wrap_target_resolver_for_sleep_ramp(
     resolver: Callable[[float], TargetTemps],
     ramp_c: float,
+    *,
+    cool_ramp_c: float | None = None,
 ) -> Callable[[float], TargetTemps]:
     """Wrap a target resolver so future MPC targets follow the night sleep ramp."""
-    if ramp_c <= 0:
+    effective_cool_ramp = ramp_c if cool_ramp_c is None else cool_ramp_c
+    if ramp_c <= 0 and effective_cool_ramp <= 0:
         return resolver
 
     def _resolver(ts: float) -> TargetTemps:
-        return apply_sleep_ramp_to_targets(resolver(ts), ramp_c)
+        return apply_sleep_ramp_to_targets(resolver(ts), ramp_c, cool_ramp_c=effective_cool_ramp)
 
     return _resolver

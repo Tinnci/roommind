@@ -28,7 +28,7 @@ from .night_utils import (
     resolve_sleep_phase,
     wrap_target_resolver_for_sleep_ramp,
 )
-from .presence_utils import is_presence_away, is_room_vacant
+from .presence_utils import is_presence_away, is_room_deep_vacant, is_room_vacant
 from .price_utils import PriceSignal
 from .schedule_utils import (
     apply_mold_prevention_to_targets,
@@ -132,6 +132,7 @@ async def prepare_control_target_plan(
         tonight_override=tonight_override,
     )
     raw_occupancy_vacant = is_room_vacant(hass, room, resolved_at)
+    raw_occupancy_deep_vacant = is_room_deep_vacant(hass, room, resolved_at)
     sleep_protects_occupancy = bool(
         tonight_override in ("pre_warm", "sleep")
         or sleep_device_heating
@@ -139,6 +140,7 @@ async def prepare_control_target_plan(
         or phase_status.phase in ("pre_warm", "sleep")
     )
     occupancy_vacant = raw_occupancy_vacant and not sleep_protects_occupancy
+    occupancy_deep_vacant = raw_occupancy_deep_vacant and not sleep_protects_occupancy
     state = hass.states.get(schedule_entity_id) if schedule_entity_id else None
 
     def converter(value: float) -> float:
@@ -155,6 +157,7 @@ async def prepare_control_target_plan(
         schedule_blocks=schedule_blocks,
         block_temp_converter=converter,
         room_vacant=occupancy_vacant,
+        room_deep_vacant=occupancy_deep_vacant,
     )
 
     effective_mold_delta = mold_prevention_delta if mold_prevention_active else 0.0
@@ -190,9 +193,14 @@ async def prepare_control_target_plan(
         if phase_status.phase == "sleep"
         else 0.0
     )
-    if phase_status.phase == "sleep" and effective_sleep_ramp_c > 0:
-        targets = apply_sleep_ramp_to_targets(targets, effective_sleep_ramp_c)
-        resolver = wrap_target_resolver_for_sleep_ramp(resolver, effective_sleep_ramp_c)
+    # Coupled sleep-device offsets (e.g., heated blanket) only reduce heating demand;
+    # never push cooling targets upward.
+    effective_cool_ramp_c = sleep_ramp_c if phase_status.phase == "sleep" else 0.0
+    if phase_status.phase == "sleep" and (effective_sleep_ramp_c > 0 or effective_cool_ramp_c > 0):
+        targets = apply_sleep_ramp_to_targets(targets, effective_sleep_ramp_c, cool_ramp_c=effective_cool_ramp_c)
+        resolver = wrap_target_resolver_for_sleep_ramp(
+            resolver, effective_sleep_ramp_c, cool_ramp_c=effective_cool_ramp_c
+        )
 
     return ControlTargetPlan(
         targets=targets,
@@ -226,6 +234,7 @@ def resolve_room_targets(
     schedule_blocks: dict[str, Any] | None = None,
     block_temp_converter: Callable[[float], float] | None = None,
     room_vacant: bool = False,
+    room_deep_vacant: bool = False,
 ) -> TargetResolutionResult:
     """Resolve room heat/cool targets and report expired-state cleanup intents."""
     comfort_heat = room.get("comfort_heat", room.get("comfort_temp", DEFAULT_COMFORT_HEAT))
@@ -273,19 +282,23 @@ def resolve_room_targets(
 
     if not schedule_entity_id:
         targets = resolve_with_blocks(None)
-        if room_vacant:
+        if room_deep_vacant:
+            targets = TargetTemps(heat=None, cool=None)
+        elif room_vacant:
             targets = _cap_vacant(room, targets)
         return TargetResolutionResult(
-            targets, clear_expired_override, clear_expired_vacation, occupancy_vacant=room_vacant
+            targets, clear_expired_override, clear_expired_vacation, occupancy_vacant=room_vacant or room_deep_vacant
         )
 
     state_unavailable = schedule_state is None or schedule_state in ("unavailable", "unknown")
     if state_unavailable:
         targets = resolve_with_blocks(schedule_blocks) if schedule_blocks is not None else resolve_with_blocks(None)
-        if room_vacant:
+        if room_deep_vacant:
+            targets = TargetTemps(heat=None, cool=None)
+        elif room_vacant:
             targets = _cap_vacant(room, targets)
         return TargetResolutionResult(
-            targets, clear_expired_override, clear_expired_vacation, occupancy_vacant=room_vacant
+            targets, clear_expired_override, clear_expired_vacation, occupancy_vacant=room_vacant or room_deep_vacant
         )
 
     if schedule_state == SCHEDULE_STATE_ON:
@@ -298,10 +311,12 @@ def resolve_room_targets(
                 comfort_cool,
                 block_temp_converter,
             )
-        if room_vacant:
+        if room_deep_vacant:
+            targets = TargetTemps(heat=None, cool=None)
+        elif room_vacant:
             targets = _cap_vacant(room, targets)
         return TargetResolutionResult(
-            targets, clear_expired_override, clear_expired_vacation, occupancy_vacant=room_vacant
+            targets, clear_expired_override, clear_expired_vacation, occupancy_vacant=room_vacant or room_deep_vacant
         )
 
     if settings.get("schedule_off_action", "eco") == "off":

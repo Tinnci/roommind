@@ -192,3 +192,102 @@ def test_presence_enabled_missing_defaults_false():
     hass = MagicMock()
     settings = {"presence_persons": ["person.kevin"]}
     assert is_presence_away(hass, {}, settings) is False
+
+
+def _make_timed_state(entity_id: str, state: str, ts: float) -> MagicMock:
+    s = _make_state(entity_id, state)
+    s.last_changed.timestamp.return_value = ts
+    return s
+
+
+def test_is_room_vacant_ignores_degraded_sensor_when_healthy_sensor_exists():
+    """One unknown sensor must not permanently disable occupancy eco."""
+    from custom_components.roommind.utils.presence_utils import is_room_vacant
+
+    now = 10_000.0
+    states = {
+        "binary_sensor.es5": _make_timed_state("binary_sensor.es5", "off", now - 1000),
+        "binary_sensor.cam": _make_timed_state("binary_sensor.cam", "unknown", now - 5000),
+    }
+    hass = MagicMock()
+    hass.states.get = MagicMock(side_effect=states.get)
+    room = {
+        "area_id": "wo_shi",
+        "occupancy_eco_enabled": True,
+        "occupancy_eco_delay_minutes": 15,
+        "occupancy_sensors": ["binary_sensor.es5", "binary_sensor.cam"],
+    }
+    assert is_room_vacant(hass, room, now) is True
+
+
+def test_is_room_vacant_all_degraded_fails_safe_occupied():
+    """When every occupancy sensor is unavailable/unknown, fail safe as occupied."""
+    from custom_components.roommind.utils.presence_utils import is_room_vacant
+
+    now = 10_000.0
+    states = {
+        "binary_sensor.es5": _make_timed_state("binary_sensor.es5", "unavailable", now - 5000),
+        "binary_sensor.cam": _make_timed_state("binary_sensor.cam", "unknown", now - 5000),
+    }
+    hass = MagicMock()
+    hass.states.get = MagicMock(side_effect=states.get)
+    room = {
+        "area_id": "wo_shi",
+        "occupancy_eco_enabled": True,
+        "occupancy_eco_delay_minutes": 15,
+        "occupancy_sensors": ["binary_sensor.es5", "binary_sensor.cam"],
+    }
+    assert is_room_vacant(hass, room, now) is False
+
+
+def test_is_room_vacant_healthy_on_beats_degraded():
+    """A healthy 'on' sensor always keeps the room occupied."""
+    from custom_components.roommind.utils.presence_utils import is_room_vacant
+
+    now = 10_000.0
+    states = {
+        "binary_sensor.es5": _make_timed_state("binary_sensor.es5", "on", now - 10),
+        "binary_sensor.cam": _make_timed_state("binary_sensor.cam", "unknown", now - 5000),
+    }
+    hass = MagicMock()
+    hass.states.get = MagicMock(side_effect=states.get)
+    room = {
+        "area_id": "wo_shi",
+        "occupancy_eco_enabled": True,
+        "occupancy_eco_delay_minutes": 15,
+        "occupancy_sensors": ["binary_sensor.es5", "binary_sensor.cam"],
+    }
+    assert is_room_vacant(hass, room, now) is False
+
+
+def test_is_room_deep_vacant_respects_off_delay():
+    """Deep-idle off activates only once occupancy_off_delay_minutes has elapsed."""
+    from custom_components.roommind.utils.presence_utils import is_room_deep_vacant
+
+    now = 10_000.0
+    states = {
+        "binary_sensor.es5": _make_timed_state("binary_sensor.es5", "off", now - 2000),
+    }
+    hass = MagicMock()
+    hass.states.get = MagicMock(side_effect=states.get)
+    room = {
+        "area_id": "wo_shi",
+        "occupancy_eco_enabled": True,
+        "occupancy_off_delay_minutes": 45,
+        "occupancy_sensors": ["binary_sensor.es5"],
+    }
+    assert is_room_deep_vacant(hass, room, now) is False
+    assert is_room_deep_vacant(hass, room, now + 800) is True
+    room["occupancy_off_delay_minutes"] = None
+    assert is_room_deep_vacant(hass, room, now + 800) is False
+
+
+def test_sleep_ramp_heat_only_does_not_raise_cool_target():
+    """Coupled heated-blanket offset lowers heat target without pushing cool target up."""
+    from custom_components.roommind.const import TargetTemps
+    from custom_components.roommind.utils.night_utils import apply_sleep_ramp_to_targets
+
+    targets = TargetTemps(heat=22.0, cool=25.0)
+    adjusted = apply_sleep_ramp_to_targets(targets, 3.0, cool_ramp_c=0.0)
+    assert adjusted.heat == 19.0
+    assert adjusted.cool == 25.0
