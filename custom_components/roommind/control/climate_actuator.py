@@ -81,6 +81,16 @@ class TemperatureDispatch:
 _temperature_dispatches: dict[str, TemperatureDispatch] = {}
 
 
+def clear_device_caches(entity_ids: list[str] | set[str] | tuple[str, ...]) -> None:
+    """Drop module-level actuation caches for removed climate entities."""
+    for entity_id in entity_ids:
+        _last_commands.pop(entity_id, None)
+        _setpoint_override_warned.discard(entity_id)
+        _off_sent.pop(entity_id, None)
+        _reports_stop.discard(entity_id)
+        _temperature_dispatches.pop(entity_id, None)
+
+
 def setpoint_delay_reason(
     entity_id: str,
     data: dict[str, Any],

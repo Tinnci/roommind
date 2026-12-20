@@ -1706,6 +1706,24 @@ class MPCController:
             return deferred
 
         result = await async_dispatch_climate(self.hass, service, data, area_id=self._area_id)
+        if result.dispatch is DispatchStatus.SENT and eid:
+            if service == "set_hvac_mode":
+                _LOGGER.info(
+                    "RoomMind %s: set %s mode %s -> %s",
+                    self._area_id,
+                    eid,
+                    state.state if state is not None else "unknown",
+                    data.get("hvac_mode"),
+                )
+            elif service == "set_temperature":
+                _LOGGER.info(
+                    "RoomMind %s: set %s temp %s -> %s (intent=%s)",
+                    self._area_id,
+                    eid,
+                    state.attributes.get("temperature") if state is not None else None,
+                    data.get("temperature", data.get("target_temp_high")),
+                    temp_intent or "default",
+                )
         if policy and eid:
             remember_temperature_dispatch(eid, data, state, policy, result)
         return self._record_dispatch_result(result)
