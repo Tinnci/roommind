@@ -51,7 +51,7 @@ class RoomMindClimateModeSelect(CoordinatorEntity, SelectEntity):
 
     _attr_has_entity_name = True
     _attr_icon = "mdi:hvac"
-    _attr_options = list(CLIMATE_MODES)
+    _attr_options = list(CLIMATE_MODES)  # noqa: RUF012
 
     def __init__(self, coordinator: RoomMindCoordinator, area_id: str) -> None:
         super().__init__(coordinator)

@@ -160,10 +160,10 @@ def valid_thermal_episodes(rows: Iterable[dict], **kwargs: Any) -> list[dict]:
 
 def _stable_within_episode(previous: dict, row: dict) -> bool:
     """Return True when stable fields have not changed."""
-    for field in STABLE_EPISODE_FIELDS:
-        if str(previous.get(field, "")) != str(row.get(field, "")):
-            return False
-    return True
+    return all(
+        str(previous.get(field, "")) == str(row.get(field, ""))
+        for field in STABLE_EPISODE_FIELDS
+    )
 
 
 def _episode_from_segment(segment: list[dict], *, min_duration_s: float, max_gap_s: float) -> dict:

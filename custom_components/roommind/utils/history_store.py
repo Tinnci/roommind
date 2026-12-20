@@ -280,7 +280,7 @@ class HistoryStore:
         result = []
         for bucket_key in sorted(buckets):
             bucket = buckets[bucket_key]
-            avg_row: dict[str, Any] = {field: "" for field in DETAIL_FIELDS}
+            avg_row: dict[str, Any] = dict.fromkeys(DETAIL_FIELDS, "")
             avg_row["timestamp"] = bucket_key * bucket_seconds
             for field in FIRST_NON_EMPTY_FIELDS:
                 avg_row[field] = self._first_non_empty(bucket, field)

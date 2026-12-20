@@ -249,7 +249,7 @@ async def build_analytics_data(
         simulate_prediction,
     )
 
-    pred_temps: list[float | None] = list()
+    pred_temps: list[float | None] = []
     prediction_enabled = settings.get("prediction_enabled", True)
     if prediction_enabled and target_forecast and runtime:
         simulation_context = runtime.simulation_context

@@ -107,7 +107,7 @@ async def _async_sync_sleep_curve(
             continue
         st = hass.states.get(eid)
         raw = str(st.state) if st else None
-        en_val = msg[en_key] if en_key in msg else None
+        en_val = msg.get(en_key)
         next_curve = update_qushui_sleep_curve(raw, enabled=en_val, start=start_str, end=end_str)
         await _async_call_service(hass, "text", "set_value", {"entity_id": eid, "value": next_curve}, context=context)
 
