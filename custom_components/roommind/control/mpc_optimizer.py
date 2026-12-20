@@ -519,9 +519,7 @@ class MPCOptimizer:
             return False
         if mode == MODE_COOLING and T_outdoor < self.outdoor_cooling_min:
             return True
-        if mode == MODE_HEATING and T_outdoor > self.outdoor_heating_max:
-            return True
-        return False
+        return mode == MODE_HEATING and T_outdoor > self.outdoor_heating_max
 
     def compute_optimal_power(
         self,

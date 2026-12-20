@@ -177,7 +177,9 @@ class RoomMindComfortClimate(_RoomMindClimate):
     def available(self) -> bool:
         """Offer comfort control only while this indoor room can be managed."""
         room = self._room
-        settings = self.coordinator.hass.data[DOMAIN]["store"].get_settings()
+        domain_data = self.coordinator.hass.data.get(DOMAIN)
+        store = domain_data.get("store") if isinstance(domain_data, dict) else None
+        settings = store.get_settings() if store is not None else {}
         return bool(
             super().available
             and self._live

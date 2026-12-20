@@ -266,9 +266,7 @@ def is_mpc_active(
         return False
     if can_heat and n_heating < MIN_ACTIVE_UPDATES:
         return False
-    if can_cool and n_cooling < MIN_ACTIVE_UPDATES:
-        return False
-    return True
+    return not (can_cool and n_cooling < MIN_ACTIVE_UPDATES)
 
 
 class MPCController:
@@ -1670,6 +1668,13 @@ class MPCController:
         state = self._device_state(eid) if eid else None
 
         if service == "set_hvac_mode" and data.get("hvac_mode") == "off" and eid:
+            _LOGGER.info(
+                "RoomMind %s: idling/turning off %s (climate_mode=%s, prev_state=%s)",
+                self.room.get("area_id", "unknown"),
+                eid,
+                self.room.get("climate_mode", "auto"),
+                state.state if state is not None else "unknown",
+            )
             return await self._async_idle_device(eid, targets=self._idle_targets)
 
         if service == "set_hvac_mode":
