@@ -204,7 +204,7 @@ class RoomMindMoldRiskSensor(_RoomMindBaseSensor):
     """Sensor exposing the room mold risk level."""
 
     _attr_device_class = SensorDeviceClass.ENUM
-    _attr_options = ["ok", "warning", "critical"]
+    _attr_options = ("ok", "warning", "critical")
     _attr_icon = "mdi:water-alert"
     _data_key = "mold_risk_level"
 

@@ -165,9 +165,9 @@ class RoomMindComfortClimate(_RoomMindClimate):
     """
 
     _attr_icon = "mdi:home-thermometer"
-    _attr_hvac_modes = [HVACMode.AUTO]
+    _attr_hvac_modes = (HVACMode.AUTO,)
     _attr_hvac_mode = HVACMode.AUTO
-    _attr_preset_modes = ["schedule", "hold"]
+    _attr_preset_modes = ("schedule", "hold")
     _attr_supported_features = ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.PRESET_MODE
 
     def __init__(self, coordinator: RoomMindCoordinator, area_id: str) -> None:
@@ -306,7 +306,7 @@ class RoomMindOverrideClimate(_RoomMindClimate):
 
     _attr_icon = "mdi:thermometer-alert"
     _attr_entity_registry_enabled_default = False
-    _attr_hvac_modes = [HVACMode.OFF, HVACMode.AUTO]
+    _attr_hvac_modes = (HVACMode.OFF, HVACMode.AUTO)
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.TURN_ON | ClimateEntityFeature.TURN_OFF
     )
