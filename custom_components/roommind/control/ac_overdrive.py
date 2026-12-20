@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import statistics
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -21,6 +22,10 @@ class ACOverdriveState:
     last_temp_c: float | None = None
     last_ts: float | None = None
     samples: int = 0
+    dead_time_heat_min: float | None = None
+    dead_time_cool_min: float | None = None
+    dead_time_heat_samples: tuple[float, ...] = ()
+    dead_time_cool_samples: tuple[float, ...] = ()
 
 
 class ACOverdriveManager:
@@ -40,6 +45,12 @@ class ACOverdriveManager:
     _STALL_PROGRESS_C_PER_H = 0.15
     _STRONG_PROGRESS_C_PER_H = 1.5
     _OVERSHOOT_ERROR_C = -0.3
+    _MIN_DEAD_TIME_MIN = 1.5
+    _MAX_DEAD_TIME_MIN = 12.0
+    _DEAD_TIME_WINDOW = 7
+    _DEAD_TIME_MAX_STEP_MIN = 1.0
+    _DEAD_TIME_MIN_PROGRESS_C = 1.0
+    _DEAD_TIME_MAX_PRE_SLOPE_C_PER_MIN = 0.02
 
     def __init__(self) -> None:
         self._states: dict[str, ACOverdriveState] = {}
@@ -138,7 +149,17 @@ class ACOverdriveManager:
             learned_sensor_bias_c=learned_sensor_bias_c,
         )
 
-        lag_min = max(0.0, float(dead_time_minutes))
+        manual_lag = max(0.0, float(dead_time_minutes))
+        learned_lag = state.dead_time_heat_min if heating else state.dead_time_cool_min
+        if manual_lag > 0.0:
+            lag_min = manual_lag
+            lag_source = "manual"
+        elif learned_lag is not None and learned_lag > 0.0:
+            lag_min = float(learned_lag)
+            lag_source = "learned"
+        else:
+            lag_min = 0.0
+            lag_source = "none"
         projected_temp_c = float(room_temp_c)
         if lag_min > 0.0 and heating_rate_c_per_min is not None and math.isfinite(heating_rate_c_per_min):
             if heating:
@@ -211,6 +232,8 @@ class ACOverdriveManager:
             "commanded_setpoint_c": round(planned, 1),
             "samples": state.samples,
             "regime": regime,
+            "dead_time_min": round(lag_min, 2),
+            "dead_time_source": lag_source,
         }
         return planned, diag
 
@@ -246,6 +269,10 @@ class ACOverdriveManager:
                 last_temp_c=room_temp_c,
                 last_ts=now,
                 samples=state.samples,
+                dead_time_heat_min=state.dead_time_heat_min,
+                dead_time_cool_min=state.dead_time_cool_min,
+                dead_time_heat_samples=state.dead_time_heat_samples,
+                dead_time_cool_samples=state.dead_time_cool_samples,
             )
             self._states[entity_id] = updated
             return updated
@@ -312,6 +339,72 @@ class ACOverdriveManager:
             last_temp_c=last_temp,
             last_ts=last_ts,
             samples=samples,
+            dead_time_heat_min=state.dead_time_heat_min,
+            dead_time_cool_min=state.dead_time_cool_min,
+            dead_time_heat_samples=state.dead_time_heat_samples,
+            dead_time_cool_samples=state.dead_time_cool_samples,
+        )
+        self._states[entity_id] = updated
+        return updated
+
+    def record_dead_time_episode(
+        self,
+        entity_id: str,
+        *,
+        heating: bool,
+        measured_lag_min: float | None,
+        progress_c: float,
+        pre_slope_c_per_min: float = 0.0,
+        window_open: bool = False,
+        mode_changed: bool = False,
+    ) -> ACOverdriveState:
+        """Update learned dead time conservatively from a validated clean step episode.
+
+        Keeps separate heating/cooling median windows and rate-limits changes to
+        at most +/-1.0 min per accepted episode so noisy starts cannot oscillate control.
+        """
+        state = self.get_state(entity_id)
+        if (
+            window_open
+            or mode_changed
+            or measured_lag_min is None
+            or not math.isfinite(measured_lag_min)
+            or not math.isfinite(progress_c)
+            or not math.isfinite(pre_slope_c_per_min)
+            or progress_c < self._DEAD_TIME_MIN_PROGRESS_C
+            or abs(pre_slope_c_per_min) >= self._DEAD_TIME_MAX_PRE_SLOPE_C_PER_MIN
+            or not (self._MIN_DEAD_TIME_MIN <= float(measured_lag_min) <= self._MAX_DEAD_TIME_MIN)
+        ):
+            return state
+
+        clamped_sample = round(float(measured_lag_min), 2)
+        if heating:
+            prev_val = state.dead_time_heat_min
+            samples_buf = (*state.dead_time_heat_samples, clamped_sample)[-self._DEAD_TIME_WINDOW :]
+        else:
+            prev_val = state.dead_time_cool_min
+            samples_buf = (*state.dead_time_cool_samples, clamped_sample)[-self._DEAD_TIME_WINDOW :]
+
+        med = float(statistics.median(samples_buf))
+        if prev_val is not None:
+            med = max(
+                prev_val - self._DEAD_TIME_MAX_STEP_MIN,
+                min(prev_val + self._DEAD_TIME_MAX_STEP_MIN, med),
+            )
+        new_val = round(max(self._MIN_DEAD_TIME_MIN, min(self._MAX_DEAD_TIME_MIN, med)), 2)
+
+        updated = ACOverdriveState(
+            intake_bias_c=state.intake_bias_c,
+            deadband_c=state.deadband_c,
+            response_gain=state.response_gain,
+            integral_trim_c=state.integral_trim_c,
+            last_temp_c=state.last_temp_c,
+            last_ts=state.last_ts,
+            samples=state.samples,
+            dead_time_heat_min=new_val if heating else state.dead_time_heat_min,
+            dead_time_cool_min=new_val if not heating else state.dead_time_cool_min,
+            dead_time_heat_samples=samples_buf if heating else state.dead_time_heat_samples,
+            dead_time_cool_samples=samples_buf if not heating else state.dead_time_cool_samples,
         )
         self._states[entity_id] = updated
         return updated
@@ -329,6 +422,10 @@ class ACOverdriveManager:
                 "response_gain": round(state.response_gain, 4),
                 "integral_trim_c": round(state.integral_trim_c, 4),
                 "samples": state.samples,
+                "dead_time_heat_min": state.dead_time_heat_min,
+                "dead_time_cool_min": state.dead_time_cool_min,
+                "dead_time_heat_samples": list(state.dead_time_heat_samples),
+                "dead_time_cool_samples": list(state.dead_time_cool_samples),
             }
             for entity_id, state in self._states.items()
         }
@@ -348,6 +445,26 @@ class ACOverdriveManager:
                 gain = max(cls._MIN_GAIN, min(cls._MAX_GAIN, float(raw.get("response_gain", 1.2))))
                 trim = max(cls._MIN_TRIM, min(cls._MAX_TRIM, float(raw.get("integral_trim_c", 0.0))))
                 samples = max(0, int(raw.get("samples", 0)))
+                dt_heat_raw = raw.get("dead_time_heat_min")
+                dt_cool_raw = raw.get("dead_time_cool_min")
+                dt_heat = (
+                    max(cls._MIN_DEAD_TIME_MIN, min(cls._MAX_DEAD_TIME_MIN, float(dt_heat_raw)))
+                    if dt_heat_raw is not None
+                    else None
+                )
+                dt_cool = (
+                    max(cls._MIN_DEAD_TIME_MIN, min(cls._MAX_DEAD_TIME_MIN, float(dt_cool_raw)))
+                    if dt_cool_raw is not None
+                    else None
+                )
+                dt_heat_samples = tuple(
+                    max(cls._MIN_DEAD_TIME_MIN, min(cls._MAX_DEAD_TIME_MIN, float(v)))
+                    for v in (raw.get("dead_time_heat_samples") or ())
+                )[-cls._DEAD_TIME_WINDOW :]
+                dt_cool_samples = tuple(
+                    max(cls._MIN_DEAD_TIME_MIN, min(cls._MAX_DEAD_TIME_MIN, float(v)))
+                    for v in (raw.get("dead_time_cool_samples") or ())
+                )[-cls._DEAD_TIME_WINDOW :]
             except TypeError, ValueError:
                 continue
             mgr._states[entity_id] = ACOverdriveState(
@@ -356,5 +473,9 @@ class ACOverdriveManager:
                 response_gain=gain,
                 integral_trim_c=trim,
                 samples=samples,
+                dead_time_heat_min=dt_heat,
+                dead_time_cool_min=dt_cool,
+                dead_time_heat_samples=dt_heat_samples,
+                dead_time_cool_samples=dt_cool_samples,
             )
         return mgr

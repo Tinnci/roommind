@@ -1455,8 +1455,10 @@ class MPCController:
                 bias = self._sensor_fusion.get_bias(entity_id)
                 learned_bias_c = bias.static_c + bias.active_c * eff_demand
             dead_time_min = float(device.get("dead_time_minutes") or 0.0)
+            od_state = self._ac_overdrive.get_state(entity_id)
+            learned_lag = od_state.dead_time_heat_min if heating else od_state.dead_time_cool_min
             heating_rate_c_per_min: float | None = None
-            if dead_time_min > 0.0:
+            if dead_time_min > 0.0 or (learned_lag is not None and learned_lag > 0.0):
                 model = self._model_manager.get_model(self._area_id)
                 heating_rate_c_per_min = (model.Q_heat / 60.0) if heating else (-model.Q_cool / 60.0)
             temperature, diag = self._ac_overdrive.plan_setpoint(

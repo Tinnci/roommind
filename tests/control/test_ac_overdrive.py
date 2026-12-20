@@ -189,3 +189,45 @@ def test_ac_overdrive_serialization_roundtrip() -> None:
     assert round(s1.intake_bias_c, 3) == round(s2.intake_bias_c, 3)
     assert round(s1.deadband_c, 3) == round(s2.deadband_c, 3)
     assert s1.samples == s2.samples
+
+
+def test_record_dead_time_episode_guardrails_and_manual_precedence() -> None:
+    """Guarded learner rejects noisy starts, rate-limits updates, and defers to manual lag."""
+    mgr = ACOverdriveManager()
+    eid = "climate.tcl_air_conditioner_2"
+
+    # Reject window open, unstable pre-slope, low progress, mode change, out-of-range lag
+    assert mgr.record_dead_time_episode(eid, heating=True, measured_lag_min=6.0, progress_c=2.0, window_open=True).dead_time_heat_min is None
+    assert mgr.record_dead_time_episode(eid, heating=True, measured_lag_min=6.0, progress_c=2.0, mode_changed=True).dead_time_heat_min is None
+    assert mgr.record_dead_time_episode(eid, heating=True, measured_lag_min=6.0, progress_c=2.0, pre_slope_c_per_min=0.05).dead_time_heat_min is None
+    assert mgr.record_dead_time_episode(eid, heating=True, measured_lag_min=6.0, progress_c=0.4).dead_time_heat_min is None
+    assert mgr.record_dead_time_episode(eid, heating=True, measured_lag_min=15.0, progress_c=2.0).dead_time_heat_min is None
+
+    # Accept clean heating episode (6.0 min) and cooling episode (3.0 min) independently
+    st = mgr.record_dead_time_episode(eid, heating=True, measured_lag_min=6.0, progress_c=2.4)
+    assert st.dead_time_heat_min == 6.0
+    assert st.dead_time_cool_min is None
+    st = mgr.record_dead_time_episode(eid, heating=False, measured_lag_min=3.0, progress_c=1.8)
+    assert st.dead_time_cool_min == 3.0
+
+    # Large outlier (11.0) shifts median to 8.5, but step-limit caps jump at +1.0 -> 7.0
+    st = mgr.record_dead_time_episode(eid, heating=True, measured_lag_min=11.0, progress_c=2.0)
+    assert st.dead_time_heat_min == 7.0
+
+    # Fallback uses learned lag when manual=0; manual overrides when > 0
+    _, diag_learned = mgr.plan_setpoint(
+        eid, target_c=23.0, room_temp_c=22.0, ac_internal_temp_c=26.0, demand=1.0, heating=True, limit_c=30.0
+    )
+    assert diag_learned["dead_time_source"] == "learned"
+    assert diag_learned["dead_time_min"] == 7.0
+
+    _, diag_manual = mgr.plan_setpoint(
+        eid, target_c=23.0, room_temp_c=22.0, ac_internal_temp_c=26.0, demand=1.0, heating=True, limit_c=30.0, dead_time_minutes=4.5
+    )
+    assert diag_manual["dead_time_source"] == "manual"
+    assert diag_manual["dead_time_min"] == 4.5
+
+    # Roundtrip preserves learned dead-time values
+    restored = ACOverdriveManager.from_dict(mgr.to_dict())
+    assert restored.get_state(eid).dead_time_heat_min == 7.0
+    assert restored.get_state(eid).dead_time_cool_min == 3.0
