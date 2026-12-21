@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from homeassistant.util import dt as dt_util
@@ -96,6 +96,30 @@ def _resolve_clock_phase(
         if _in_minute_window(minute_now, prewarm_start, start):
             return "pre_warm"
     return "day"
+
+
+def resolve_sleep_window_start(
+    config: dict[str, Any],
+    *,
+    now: datetime | None = None,
+) -> datetime | None:
+    """Return the most recent local start time of the clock sleep/pre-warm window."""
+    if not bool(config.get("night_mode_enabled", True)):
+        return None
+    quiet_hours = config.get("quiet_hours")
+    if not quiet_hours:
+        return None
+    start = parse_time_minutes(quiet_hours.get("start"))
+    end = parse_time_minutes(quiet_hours.get("end"))
+    if start is None or end is None or start == end:
+        return None
+    prewarm = max(0, min(120, int(config.get("sleep_prewarm_minutes") or 0)))
+    window_start_min = (start - prewarm) % 1440
+    current = now or dt_util.now()
+    minute_now = current.hour * 60 + current.minute
+    base_date = current if minute_now >= window_start_min else current - timedelta(days=1)
+    hour, minute = divmod(window_start_min, 60)
+    return base_date.replace(hour=hour, minute=minute, second=0, microsecond=0)
 
 
 def resolve_sleep_phase(

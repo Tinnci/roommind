@@ -194,3 +194,112 @@ async def test_control_target_plan_converts_current_and_future_schedule_targets(
     assert plan.targets.cool == pytest.approx(20.0)
     assert plan.resolver(now).heat == pytest.approx(plan.targets.heat)
     assert plan.resolver(now).cool == pytest.approx(plan.targets.cool)
+
+
+def _night_room() -> dict:
+    return {
+        "area_id": "wo_shi",
+        "comfort_heat": 24.0,
+        "comfort_cool": 25.0,
+        "eco_heat": 19.0,
+        "eco_cool": 27.0,
+        "occupancy_eco_enabled": True,
+        "occupancy_eco_delay_minutes": 15,
+        "occupancy_off_delay_minutes": 30,
+        "occupancy_sensors": ["binary_sensor.es5"],
+        "night_mode_enabled": True,
+        "quiet_hours": {"start": "22:00", "end": "07:00"},
+        "sleep_prewarm_minutes": 30,
+        "sleep_prewake_minutes": 30,
+    }
+
+
+def _hass_with_states(states: dict[str, State]) -> MagicMock:
+    hass = MagicMock()
+    hass.config.units.temperature_unit = UnitOfTemperature.CELSIUS
+    hass.states.get.side_effect = states.get
+    hass.services.async_call = AsyncMock()
+    return hass
+
+
+def _timed_binary_state(entity_id: str, value: str, changed_at: datetime) -> MagicMock:
+    st = MagicMock()
+    st.entity_id = entity_id
+    st.state = value
+    st.attributes = {}
+    st.last_changed = changed_at
+    return st
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("clock_hour,clock_min", [(21, 30), (22, 30)])
+async def test_overtime_empty_room_stays_off_during_clock_prewarm_and_sleep(clock_hour: int, clock_min: int) -> None:
+    """Room empty since morning must not auto-start at 21:30/22:00 from clock rules alone."""
+    tz = dt_util.DEFAULT_TIME_ZONE
+    left_at = datetime(2026, 12, 21, 7, 30, tzinfo=tz)
+    now = datetime(2026, 12, 21, clock_hour, clock_min, tzinfo=tz).timestamp()
+    hass = _hass_with_states({"binary_sensor.es5": _timed_binary_state("binary_sensor.es5", "off", left_at)})
+
+    plan = await prepare_control_target_plan(hass, _night_room(), {}, now=now)
+
+    assert plan.occupancy_vacant is True
+    assert plan.targets == TargetTemps(heat=None, cool=None)
+    assert plan.force_off is True
+
+
+@pytest.mark.asyncio
+async def test_normal_sleep_dropout_and_late_night_quiet_sleeper_stay_protected() -> None:
+    """Brief dropout at bedtime and long stillness after entering bed remain protected."""
+    tz = dt_util.DEFAULT_TIME_ZONE
+    room = _night_room()
+
+    # Case 1: dropped off 20 min before 22:30 (22:10 >= 21:30 window start)
+    st_brief = _timed_binary_state("binary_sensor.es5", "off", datetime(2026, 12, 21, 22, 10, tzinfo=tz))
+    plan_brief = await prepare_control_target_plan(
+        _hass_with_states({"binary_sensor.es5": st_brief}),
+        room,
+        {},
+        now=datetime(2026, 12, 21, 22, 30, tzinfo=tz).timestamp(),
+    )
+    assert plan_brief.occupancy_vacant is False
+    assert plan_brief.targets == TargetTemps(heat=24.0, cool=25.0)
+
+    # Case 2: next morning 01:00, quiet since 22:05 (175 min off, but after 21:30 pre-warm start)
+    st_deep = _timed_binary_state("binary_sensor.es5", "off", datetime(2026, 12, 21, 22, 5, tzinfo=tz))
+    plan_deep = await prepare_control_target_plan(
+        _hass_with_states({"binary_sensor.es5": st_deep}),
+        room,
+        {},
+        now=datetime(2026, 12, 22, 1, 0, tzinfo=tz).timestamp(),
+    )
+    assert plan_deep.occupancy_vacant is False
+    assert plan_deep.targets == TargetTemps(heat=24.0, cool=25.0)
+
+
+@pytest.mark.asyncio
+async def test_explicit_override_blanket_or_entity_still_protects_empty_room() -> None:
+    """Manual tonight_override, heating blanket, or explicit sleep trigger still pre-warm."""
+    tz = dt_util.DEFAULT_TIME_ZONE
+    left_at = datetime(2026, 12, 21, 7, 30, tzinfo=tz)
+    now = datetime(2026, 12, 21, 21, 30, tzinfo=tz).timestamp()
+    room = _night_room()
+    hass = _hass_with_states({"binary_sensor.es5": _timed_binary_state("binary_sensor.es5", "off", left_at)})
+
+    plan_override = await prepare_control_target_plan(hass, room, {}, now=now, tonight_override="pre_warm")
+    assert plan_override.occupancy_vacant is False
+    assert plan_override.targets == TargetTemps(heat=24.0, cool=25.0)
+
+    plan_blanket = await prepare_control_target_plan(hass, room, {}, now=now, sleep_device_heating=True)
+    assert plan_blanket.occupancy_vacant is False
+    assert plan_blanket.targets == TargetTemps(heat=24.0, cool=25.0)
+
+    room_entity = {**room, "sleep_trigger_mode": "either", "sleep_trigger_entity": "input_boolean.sleep"}
+    hass_entity = _hass_with_states(
+        {
+            "binary_sensor.es5": _timed_binary_state("binary_sensor.es5", "off", left_at),
+            "input_boolean.sleep": _timed_binary_state("input_boolean.sleep", "on", left_at),
+        }
+    )
+    plan_entity = await prepare_control_target_plan(hass_entity, room_entity, {}, now=now)
+    assert plan_entity.occupancy_vacant is False
+    assert plan_entity.targets == TargetTemps(heat=24.0, cool=25.0)

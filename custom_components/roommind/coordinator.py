@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -75,6 +76,7 @@ from .control.thermal_model import (
     RoomModelManager,
     RoomModelSimulationContext,
     TemperatureObservation,
+    estimate_dead_time_minutes,
 )
 from .managers.ac_coil_dry_manager import AcCoilDryManager
 from .managers.air_quality_manager import AirQualityTracker, VentilationController, read_pm25_value
@@ -375,6 +377,9 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ekf_training = EkfTrainingManager(self._model_manager)
         self._sensor_fusion = SensorFusionManager()
         self._ac_overdrive = ACOverdriveManager()
+        self._dead_time_episodes: dict[str, dict[str, Any]] = {}
+        self._dead_time_last_active: dict[str, str | None] = {}
+        self._dead_time_pre_history: dict[str, list[tuple[float, float]]] = {}
         self._inverter_regime = InverterRegimeManager()
         self._prev_slope_sample: dict[str, tuple[float, float]] = {}
         self._coil_dry_manager = AcCoilDryManager(hass)
@@ -2378,6 +2383,7 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             target_temp=control_state["target_temp"],
             mode=mode,
             device_action=device_action,
+            window_open=bool(control_state["window_open"]),
         )
 
         room_state = self._build_room_state_dict(
@@ -2485,14 +2491,22 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         target_temp: float | None,
         mode: str,
         device_action: tuple[str | None, float],
+        window_open: bool = False,
+        now_ts: float | None = None,
     ) -> None:
-        """Feed room thermal progress to adaptive-overdrive AC trackers."""
+        """Feed room thermal progress and clean step episodes to adaptive-overdrive AC trackers."""
         if not (observation.sensors.has_external_sensor and current_temp_raw is not None):
             return
+        now = time.time() if now_ts is None else float(now_ts)
         model = self._model_manager.get_model(area_id)
         alpha = model.U / max(model.C, 0.001)
         is_heating = mode == MODE_HEATING or device_action[0] == MODE_HEATING
         is_active = device_action[0] in (MODE_HEATING, MODE_COOLING) or mode in (MODE_HEATING, MODE_COOLING)
+        active_mode = (
+            mode
+            if mode in (MODE_HEATING, MODE_COOLING)
+            else (device_action[0] if device_action[0] in (MODE_HEATING, MODE_COOLING) else None)
+        )
         for dev in room.get("devices", []) or []:
             if not isinstance(dev, dict) or dev.get("setpoint_mode") != "adaptive":
                 continue
@@ -2516,6 +2530,96 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 outdoor_temp_c=self.outdoor_temp_effective,
                 alpha=alpha,
             )
+            self._track_dead_time_episode(
+                area_id=area_id,
+                entity_id=dev_eid,
+                room_temp_c=current_temp_raw,
+                active_mode=active_mode,
+                window_open=window_open,
+                now_ts=now,
+            )
+
+    def _track_dead_time_episode(
+        self,
+        *,
+        area_id: str,
+        entity_id: str,
+        room_temp_c: float,
+        active_mode: str | None,
+        window_open: bool,
+        now_ts: float,
+    ) -> None:
+        """Harvest validated idle-to-active FOPDT dead-time episodes using 2-minute samples."""
+        if not math.isfinite(room_temp_c):
+            return
+        sample_interval_s = 120.0
+        max_episode_s = 45.0 * 60.0
+        history = self._dead_time_pre_history.setdefault(entity_id, [])
+        seen_before = entity_id in self._dead_time_last_active
+        prev_active = self._dead_time_last_active.get(entity_id)
+
+        if active_mode is None:
+            self._dead_time_episodes.pop(entity_id, None)
+            if not history or now_ts - history[-1][0] >= sample_interval_s:
+                history.append((now_ts, room_temp_c))
+                if len(history) > 8:
+                    del history[:-8]
+            self._dead_time_last_active[entity_id] = None
+            return
+
+        ep = self._dead_time_episodes.get(entity_id)
+        if ep is None:
+            if seen_before and prev_active is None and not window_open:
+                pre_slope_c_per_min = 0.0
+                for prev_ts, prev_temp in reversed(history):
+                    dt_s = now_ts - prev_ts
+                    if 240.0 <= dt_s <= 1200.0:
+                        pre_slope_c_per_min = (room_temp_c - prev_temp) / (dt_s / 60.0)
+                        break
+                self._dead_time_episodes[entity_id] = {
+                    "area_id": area_id,
+                    "heating": active_mode == MODE_HEATING,
+                    "start_ts": now_ts,
+                    "start_temp": room_temp_c,
+                    "pre_slope_c_per_min": pre_slope_c_per_min,
+                    "samples": [(now_ts, room_temp_c)],
+                    "window_open": False,
+                    "mode_changed": False,
+                    "recorded": False,
+                }
+            self._dead_time_last_active[entity_id] = active_mode
+            return
+
+        if window_open:
+            ep["window_open"] = True
+        if ep["heating"] != (active_mode == MODE_HEATING):
+            ep["mode_changed"] = True
+        if not ep["recorded"]:
+            if now_ts - ep["start_ts"] > max_episode_s:
+                ep["recorded"] = True
+            else:
+                samples: list[tuple[float, float]] = ep["samples"]
+                if now_ts - samples[-1][0] >= sample_interval_s:
+                    samples.append((now_ts, room_temp_c))
+                progress_c = (room_temp_c - ep["start_temp"]) if ep["heating"] else (ep["start_temp"] - room_temp_c)
+                if progress_c >= 1.0 and not ep["window_open"] and not ep["mode_changed"]:
+                    measured_lag = estimate_dead_time_minutes(
+                        samples,
+                        command_ts=ep["start_ts"],
+                        heating=ep["heating"],
+                        slope_threshold_c_per_min=0.06,
+                    )
+                    self._ac_overdrive.record_dead_time_episode(
+                        entity_id,
+                        heating=ep["heating"],
+                        measured_lag_min=measured_lag,
+                        progress_c=progress_c,
+                        pre_slope_c_per_min=ep["pre_slope_c_per_min"],
+                        window_open=ep["window_open"],
+                        mode_changed=ep["mode_changed"],
+                    )
+                    ep["recorded"] = True
+        self._dead_time_last_active[entity_id] = active_mode
 
     def price_status(self) -> dict | None:
         """Return current electricity price status for settings diagnostics."""
@@ -3124,6 +3228,10 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._coil_dry_manager.remove_room(area_id)
         self._air_quality.remove_room(area_id)
         self._prev_slope_sample.pop(area_id, None)
+        for dev_eid in [eid for eid, ep in self._dead_time_episodes.items() if ep.get("area_id") == area_id]:
+            self._dead_time_episodes.pop(dev_eid, None)
+            self._dead_time_last_active.pop(dev_eid, None)
+            self._dead_time_pre_history.pop(dev_eid, None)
         self._pending_predictions.pop(area_id, None)
         self._residual_tracker.remove_room(area_id)
         self._cover_orchestrator.remove_room(area_id)

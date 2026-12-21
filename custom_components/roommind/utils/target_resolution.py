@@ -26,9 +26,15 @@ from ..const import (
 from .night_utils import (
     apply_sleep_ramp_to_targets,
     resolve_sleep_phase,
+    resolve_sleep_window_start,
     wrap_target_resolver_for_sleep_ramp,
 )
-from .presence_utils import is_presence_away, is_room_deep_vacant, is_room_vacant
+from .presence_utils import (
+    is_presence_away,
+    is_room_deep_vacant,
+    is_room_vacant,
+    is_room_vacant_since_before,
+)
 from .price_utils import PriceSignal
 from .schedule_utils import (
     apply_mold_prevention_to_targets,
@@ -133,11 +139,22 @@ async def prepare_control_target_plan(
     )
     raw_occupancy_vacant = is_room_vacant(hass, room, resolved_at)
     raw_occupancy_deep_vacant = is_room_deep_vacant(hass, room, resolved_at)
+    # Clock-based sleep protection prevents mmWave dropouts for someone already
+    # in bed, but must not auto-start an empty bedroom on overtime/travel nights.
+    sleep_window_start = resolve_sleep_window_start(room, now=resolved_local_time)
+    clock_sleep_blocked_by_vacancy = phase_status.trigger_source == "clock" and is_room_vacant_since_before(
+        hass,
+        room,
+        reference_ts=sleep_window_start.timestamp() if sleep_window_start is not None else resolved_at,
+        min_vacant_minutes=120.0,
+    )
     sleep_protects_occupancy = bool(
         tonight_override in ("pre_warm", "sleep")
         or sleep_device_heating
-        or phase_status.night_active
-        or phase_status.phase in ("pre_warm", "sleep")
+        or (
+            not clock_sleep_blocked_by_vacancy
+            and (phase_status.night_active or phase_status.phase in ("pre_warm", "sleep"))
+        )
     )
     occupancy_vacant = raw_occupancy_vacant and not sleep_protects_occupancy
     occupancy_deep_vacant = raw_occupancy_deep_vacant and not sleep_protects_occupancy

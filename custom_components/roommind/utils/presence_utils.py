@@ -58,16 +58,17 @@ def _is_entity_home(state: State) -> bool:
 _DEGRADED_STATES = ("unavailable", "unknown")
 
 
-def _all_healthy_sensors_off_for(hass: HomeAssistant, room: dict, now: float, delay_minutes: float) -> bool:
-    """Return True once every healthy occupancy sensor has been off for delay_minutes.
+def _healthy_sensors_last_changed(hass: HomeAssistant, room: dict) -> float | None:
+    """Return the latest ``last_changed`` timestamp when all healthy sensors are off.
 
     Degraded (missing/unknown/unavailable) sensors are ignored when at least one
     healthy sensor is available so a single stuck entity cannot permanently disable
-    occupancy energy saving. If all sensors are degraded, fail safe as occupied.
+    occupancy energy saving. If all sensors are degraded or any healthy sensor is
+    not ``"off"``, return ``None`` (fail safe as occupied).
     """
     sensors = room.get("occupancy_sensors", [])
-    if not room.get("occupancy_eco_enabled", False) or not sensors or delay_minutes <= 0:
-        return False
+    if not room.get("occupancy_eco_enabled", False) or not sensors:
+        return None
     healthy_count = 0
     degraded: list[str] = []
     last_change = 0.0
@@ -77,7 +78,7 @@ def _all_healthy_sensors_off_for(hass: HomeAssistant, room: dict, now: float, de
             degraded.append(eid)
             continue
         if state.state != "off":
-            return False
+            return None
         healthy_count += 1
         last_change = max(last_change, state.last_changed.timestamp())
     if degraded:
@@ -88,8 +89,34 @@ def _all_healthy_sensors_off_for(hass: HomeAssistant, room: dict, now: float, de
             healthy_count,
         )
     if healthy_count == 0:
+        return None
+    return last_change
+
+
+def _all_healthy_sensors_off_for(hass: HomeAssistant, room: dict, now: float, delay_minutes: float) -> bool:
+    """Return True once every healthy occupancy sensor has been off for delay_minutes."""
+    if delay_minutes <= 0:
+        return False
+    last_change = _healthy_sensors_last_changed(hass, room)
+    if last_change is None:
         return False
     return now - last_change >= delay_minutes * 60
+
+
+def is_room_vacant_since_before(
+    hass: HomeAssistant,
+    room: dict,
+    *,
+    reference_ts: float,
+    min_vacant_minutes: float = 120.0,
+) -> bool:
+    """Return True if all healthy sensors were already off >= min_vacant_minutes before reference_ts."""
+    if min_vacant_minutes <= 0:
+        return False
+    last_change = _healthy_sensors_last_changed(hass, room)
+    if last_change is None:
+        return False
+    return reference_ts - last_change >= min_vacant_minutes * 60
 
 
 def is_room_vacant(hass: HomeAssistant, room: dict, now: float) -> bool:
