@@ -47,3 +47,18 @@ def test_rainy_or_high_pm25_advises_avoiding_ventilation():
     )
     assert smog["ventilation_advice"] == "avoid"
     assert smog["ventilation_reason"] == "high_pm25"
+
+
+def test_best_vent_hour_accepts_datetime_objects():
+    from datetime import UTC, datetime
+
+    advisory = evaluate_weather_advisory(
+        outdoor_temp_c=4.0,
+        outdoor_humidity=58.0,
+        room_temp_c=16.0,
+        room_humidity=59.0,
+        hourly_forecast=[
+            {"datetime": datetime(2026, 12, 21, 14, 0, tzinfo=UTC), "temperature": 7.0, "humidity": 43.0},
+        ],
+    )
+    assert advisory["best_vent_hour"] == "14:00"

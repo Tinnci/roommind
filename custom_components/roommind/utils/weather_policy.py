@@ -23,6 +23,8 @@ def _is_wet_condition(entry: dict[str, Any]) -> bool:
 
 
 def _parse_hour_label(raw_dt: Any) -> str | None:
+    if isinstance(raw_dt, datetime):
+        return raw_dt.strftime("%H:%M")
     if not isinstance(raw_dt, str) or not raw_dt:
         return None
     try:
