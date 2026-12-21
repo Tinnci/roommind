@@ -357,6 +357,7 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.outdoor_temp_effective: float | None = None
         self.outdoor_temp_source: str = "none"
         self.outdoor_humidity: float | None = None
+        self.outdoor_pm25: float | None = None
         self._outdoor_unavailable_cycles: int = 0
         self._outdoor_warning_sent: bool = False
         self._window_manager = WindowManager()
@@ -801,6 +802,12 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             settings.get("outdoor_humidity_sensor"),
             "global",
             "outdoor humidity",
+        )
+        self.outdoor_pm25 = read_sensor_value(
+            self.hass,
+            settings.get("outdoor_pm25_sensor"),
+            "global",
+            "outdoor pm25",
         )
         # Do not train the EKF with a degenerate fallback such as room temperature.
         self.outdoor_temp_effective, self.outdoor_temp_source = self._resolve_outdoor_temp(settings)
@@ -2476,7 +2483,7 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             daily_forecast=self._weather_manager.daily_forecast,
             room_temp_c=current_temp_raw if current_temp_raw is not None else current_temp,
             room_humidity=sensor_snapshot.humidity.value,
-            outdoor_pm25=self._weather_pm25,
+            outdoor_pm25=self.outdoor_pm25 if self.outdoor_pm25 is not None else self._weather_pm25,
             current_condition=self._weather_condition,
         )
         room_state.update(self._evaluate_air_quality(area_id, room))

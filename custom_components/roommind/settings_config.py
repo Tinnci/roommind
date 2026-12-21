@@ -25,6 +25,7 @@ SETTINGS_SCHEMA: dict[vol.Marker, object] = {
     vol.Optional("setback_offset"): validate_setback_offset,
     vol.Optional("outdoor_temp_sensor"): str,
     vol.Optional("outdoor_humidity_sensor"): str,
+    vol.Optional("outdoor_pm25_sensor"): str,
     vol.Optional("outdoor_cooling_min"): vol.Coerce(float),
     vol.Optional("outdoor_heating_max"): vol.Coerce(float),
     vol.Optional("control_mode"): vol.In(["mpc", "bangbang"]),

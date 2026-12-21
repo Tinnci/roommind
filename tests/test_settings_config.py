@@ -41,3 +41,8 @@ def test_duplicate_compressor_group_ids_are_rejected():
 
 def test_empty_compressor_groups_are_valid():
     validate_settings_changes({"compressor_groups": []})
+
+
+def test_outdoor_pm25_and_mold_prevention_mode_fields_present():
+    assert "outdoor_pm25_sensor" in SETTINGS_FIELDS
+    assert "mold_prevention_mode" in SETTINGS_FIELDS
