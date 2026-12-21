@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+import time
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -37,18 +38,43 @@ class WeatherManager:
     def __init__(self, hass: HomeAssistant) -> None:
         self.hass = hass
         self._outdoor_forecast: list[dict] = []
+        self._daily_forecast: list[dict] = []
+        self._last_fetch_ts: float = 0.0
+        self._last_weather_entity: str = ""
 
     @property
     def forecast(self) -> list[dict]:
         """Return the current outdoor forecast."""
         return self._outdoor_forecast
 
-    async def async_read_forecast(self, settings: dict) -> list[dict]:
+    @property
+    def daily_forecast(self) -> list[dict]:
+        """Return the cached daily outdoor forecast, if available."""
+        return self._daily_forecast
+
+    async def async_read_forecast(
+        self,
+        settings: dict,
+        *,
+        min_interval_seconds: float = 0.0,
+    ) -> list[dict]:
         """Read weather forecast from configured weather entity or single HA fallback."""
         weather_entity = resolve_weather_entity(self.hass, settings)
         if not weather_entity:
             self._outdoor_forecast = []
+            self._daily_forecast = []
+            self._last_weather_entity = ""
+            self._last_fetch_ts = 0.0
             return []
+
+        now = time.monotonic()
+        if (
+            min_interval_seconds > 0.0
+            and weather_entity == self._last_weather_entity
+            and self._outdoor_forecast
+            and (now - self._last_fetch_ts) < min_interval_seconds
+        ):
+            return self._outdoor_forecast
 
         # During startup or after entity changes, HA may know the configured
         # weather entity but still report it as unavailable. Calling
@@ -58,6 +84,7 @@ class WeatherManager:
         if entity_state is None or entity_state.state in ("unavailable", "unknown"):
             _LOGGER.debug("Weather entity %s not available, skipping forecast read", weather_entity)
             self._outdoor_forecast = []
+            self._daily_forecast = []
             return []
 
         # Modern approach: use weather.get_forecasts service (HA 2024.6+)
@@ -76,6 +103,10 @@ class WeatherManager:
             if forecasts:
                 result = self._convert_forecast_temps(forecasts)
                 self._outdoor_forecast = result
+                self._last_weather_entity = weather_entity
+                self._last_fetch_ts = now
+                if min_interval_seconds > 0.0:
+                    await self._async_read_daily_forecast(weather_entity)
                 return result
         except Exception:  # noqa: BLE001
             _LOGGER.debug(
@@ -87,14 +118,37 @@ class WeatherManager:
         state = self.hass.states.get(weather_entity)
         if state is None:
             self._outdoor_forecast = []
+            self._daily_forecast = []
             return []
         forecast = self._normalize_forecast_entries(state.attributes.get("forecast"))
         if forecast:
             result = self._convert_forecast_temps(forecast)
             self._outdoor_forecast = result
+            self._last_weather_entity = weather_entity
+            self._last_fetch_ts = now
             return result
         self._outdoor_forecast = []
+        self._daily_forecast = []
         return []
+
+    async def _async_read_daily_forecast(self, weather_entity: str) -> None:
+        """Best-effort daily forecast refresh (used for advisory windows only)."""
+        try:
+            response: object = await self.hass.services.async_call(
+                "weather",
+                "get_forecasts",
+                {"entity_id": weather_entity, "type": "daily"},
+                blocking=True,
+                return_response=True,
+            )
+            entity_data: object = response.get(weather_entity) if isinstance(response, dict) else None
+            daily = self._normalize_forecast_entries(
+                entity_data.get("forecast") if isinstance(entity_data, dict) else None
+            )
+            self._daily_forecast = self._convert_forecast_temps(daily) if daily else []
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("Daily forecast read failed for %s", weather_entity, exc_info=True)
+            self._daily_forecast = []
 
     @staticmethod
     def _normalize_forecast_entries(value: object) -> list[dict[str, Any]]:

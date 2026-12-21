@@ -5,13 +5,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-import math
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import Any
+from typing import Any, Protocol
 
 from homeassistant.components.persistent_notification import async_create as async_create_notification
 from homeassistant.components.persistent_notification import async_dismiss as async_dismiss_notification
@@ -59,6 +58,7 @@ from .const import (
 from .control.ac_overdrive import ACOverdriveManager
 from .control.actuation import ActuationLedger
 from .control.constraints import ConstraintInput, ConstraintReducer
+from .control.dead_time_tracker import DeadTimeEpisodeTracker
 from .control.hvac_observation import HVACOutputObservation, SoftThermalLoadEstimate, observed_room_activity
 from .control.inverter_regime import InverterRegimeDecision, InverterRegimeManager
 from .control.mpc_controller import (
@@ -76,7 +76,6 @@ from .control.thermal_model import (
     RoomModelManager,
     RoomModelSimulationContext,
     TemperatureObservation,
-    estimate_dead_time_minutes,
 )
 from .managers.ac_coil_dry_manager import AcCoilDryManager
 from .managers.air_quality_manager import AirQualityTracker, VentilationController, read_pm25_value
@@ -135,8 +134,13 @@ from .utils.sensor_utils import read_sensor_value, sensor_observation_age
 from .utils.sleep_device import inspect_sleep_device_state
 from .utils.target_resolution import ControlTargetPlan, prepare_control_target_plan
 from .utils.temp_utils import celsius_delta_to_ha, ha_temp_to_celsius, ha_temp_unit_str
+from .utils.weather_policy import evaluate_weather_advisory
 
 _LOGGER = logging.getLogger(__name__)
+
+
+class _RoomCleanupParticipant(Protocol):
+    def remove_room(self, area_id: str) -> None: ...
 
 
 class EntityPlatform(StrEnum):
@@ -365,6 +369,8 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._history_rotate_count: int = 0
         self._pending_predictions: dict[str, float] = {}
         self._weather_manager = WeatherManager(hass)
+        self._weather_condition: str | None = None
+        self._weather_pm25: float | None = None
         self._current_q_solar: float = 0.0
         self._constraint_reducer = ConstraintReducer()
         # Valve protection (anti-seize)
@@ -377,9 +383,7 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ekf_training = EkfTrainingManager(self._model_manager)
         self._sensor_fusion = SensorFusionManager()
         self._ac_overdrive = ACOverdriveManager()
-        self._dead_time_episodes: dict[str, dict[str, Any]] = {}
-        self._dead_time_last_active: dict[str, str | None] = {}
-        self._dead_time_pre_history: dict[str, list[tuple[float, float]]] = {}
+        self._dead_time_tracker = DeadTimeEpisodeTracker()
         self._inverter_regime = InverterRegimeManager()
         self._prev_slope_sample: dict[str, tuple[float, float]] = {}
         self._coil_dry_manager = AcCoilDryManager(hass)
@@ -815,6 +819,7 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if isinstance(thermal_data, dict):
                     self._sensor_fusion = SensorFusionManager.from_dict(thermal_data.get("sensor_biases", {}))
                     self._ac_overdrive = ACOverdriveManager.from_dict(thermal_data.get("ac_overdrive", {}))
+                    self._room_coupling = RoomCouplingManager.from_dict(thermal_data.get("room_coupling", {}))
             self._valve_manager.load_actuation_data(settings.get("valve_last_actuation", {}))
             self._coil_dry_manager.load_state(settings.get("coil_dry_state", {}))
             self._ventilation.load_state(settings.get("ventilation_state", {}))
@@ -852,16 +857,25 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     async def _async_update_weather_environment(self, settings: dict) -> list[dict]:
-        """Refresh forecast, cover cloud inputs, and current solar irradiance."""
-        outdoor_forecast = await self._weather_manager.async_read_forecast(settings)
+        """Refresh forecast, cover cloud inputs, advisory metadata, and current solar irradiance."""
+        outdoor_forecast = await self._weather_manager.async_read_forecast(
+            settings,
+            min_interval_seconds=1800.0,
+        )
         self._cover_orchestrator.set_cloud_series(WeatherManager.extract_cloud_series(outdoor_forecast))
 
         cloud_coverage = None
+        self._weather_condition = None
+        self._weather_pm25 = None
         weather_entity = resolve_weather_entity(self.hass, settings)
         if weather_entity:
             ws = self.hass.states.get(weather_entity)
             if ws:
+                self._weather_condition = ws.state if ws.state not in ("unavailable", "unknown") else None
                 cloud_coverage = ws.attributes.get("cloud_coverage")
+                raw_pm25 = ws.attributes.get("pm25")
+                if isinstance(raw_pm25, int | float) and not isinstance(raw_pm25, bool):
+                    self._weather_pm25 = float(raw_pm25)
         self._current_q_solar = compute_q_solar_norm(
             self.hass.config.latitude,
             self.hass.config.longitude,
@@ -1001,6 +1015,7 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "models": self._model_manager.to_dict(),
                 "sensor_biases": self._sensor_fusion.to_dict(),
                 "ac_overdrive": self._ac_overdrive.to_dict(),
+                "room_coupling": self._room_coupling.to_dict(),
             }
         )
         return True
@@ -1419,12 +1434,18 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return terms
 
     def _update_room_couplings(self, rooms: dict[str, dict], room_states: dict[str, dict]) -> None:
-        """Train adjacent-room coupling coefficients and surface current link status."""
+        """Train adjacent-room coupling coefficients during idle, closed-window periods."""
         now = time.time()
         for area_id, room in rooms.items():
             state = room_states.get(area_id, {})
             temp = state.get("current_temp_raw", state.get("current_temp"))
             if not isinstance(temp, (int, float)) or isinstance(temp, bool):
+                continue
+            effective_mode = state.get("observed_mode") or state.get("mode") or MODE_IDLE
+            is_idle = effective_mode == MODE_IDLE
+            window_open = bool(state.get("window_open", False))
+            if not is_idle or window_open:
+                self._room_coupling_last_temps.pop(area_id, None)
                 continue
             previous = self._room_coupling_last_temps.get(area_id)
             for adjacent in room.get("adjacent_rooms", []) or []:
@@ -1451,6 +1472,8 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     outdoor_temp=self.outdoor_temp_effective,
                     outdoor_alpha=model.U / max(model.C, 0.001),
                     gate=self._adjacent_gate(adjacent),
+                    idle=is_idle,
+                    window_open=window_open,
                 )
             self._room_coupling_last_temps[area_id] = (float(temp), now)
 
@@ -1669,6 +1692,7 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             settings,
             mold_prevention_active=mold_prevention_active_room,
             mold_prevention_delta=mold_prevention_temp_delta,
+            mold_risk_level=mold_risk_level,
             tonight_override=self.get_tonight_sleep_override(area_id),
             sleep_device_heating=sleep_device_heating,
         )
@@ -2441,9 +2465,20 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             controller.preheat if controller.preheat and controller.preheat.get("mode") == mode else None
         )
         room_state["occupancy_vacant"] = target_plan.occupancy_vacant
+        room_state["decision_reason"] = target_plan.reason_code
         room_state["price_level"] = target_plan.price_level
         room_state["price_shift_heat"] = target_plan.price_shift_heat
         room_state["price_shift_cool"] = target_plan.price_shift_cool
+        room_state["weather_advisory"] = evaluate_weather_advisory(
+            outdoor_temp_c=self.outdoor_temp_effective,
+            outdoor_humidity=self.outdoor_humidity,
+            hourly_forecast=self._weather_manager.forecast,
+            daily_forecast=self._weather_manager.daily_forecast,
+            room_temp_c=current_temp_raw if current_temp_raw is not None else current_temp,
+            room_humidity=sensor_snapshot.humidity.value,
+            outdoor_pm25=self._weather_pm25,
+            current_condition=self._weather_condition,
+        )
         room_state.update(self._evaluate_air_quality(area_id, room))
         return room_state
 
@@ -2530,96 +2565,15 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 outdoor_temp_c=self.outdoor_temp_effective,
                 alpha=alpha,
             )
-            self._track_dead_time_episode(
+            self._dead_time_tracker.observe(
                 area_id=area_id,
                 entity_id=dev_eid,
                 room_temp_c=current_temp_raw,
                 active_mode=active_mode,
                 window_open=window_open,
                 now_ts=now,
+                overdrive_manager=self._ac_overdrive,
             )
-
-    def _track_dead_time_episode(
-        self,
-        *,
-        area_id: str,
-        entity_id: str,
-        room_temp_c: float,
-        active_mode: str | None,
-        window_open: bool,
-        now_ts: float,
-    ) -> None:
-        """Harvest validated idle-to-active FOPDT dead-time episodes using 2-minute samples."""
-        if not math.isfinite(room_temp_c):
-            return
-        sample_interval_s = 120.0
-        max_episode_s = 45.0 * 60.0
-        history = self._dead_time_pre_history.setdefault(entity_id, [])
-        seen_before = entity_id in self._dead_time_last_active
-        prev_active = self._dead_time_last_active.get(entity_id)
-
-        if active_mode is None:
-            self._dead_time_episodes.pop(entity_id, None)
-            if not history or now_ts - history[-1][0] >= sample_interval_s:
-                history.append((now_ts, room_temp_c))
-                if len(history) > 8:
-                    del history[:-8]
-            self._dead_time_last_active[entity_id] = None
-            return
-
-        ep = self._dead_time_episodes.get(entity_id)
-        if ep is None:
-            if seen_before and prev_active is None and not window_open:
-                pre_slope_c_per_min = 0.0
-                for prev_ts, prev_temp in reversed(history):
-                    dt_s = now_ts - prev_ts
-                    if 240.0 <= dt_s <= 1200.0:
-                        pre_slope_c_per_min = (room_temp_c - prev_temp) / (dt_s / 60.0)
-                        break
-                self._dead_time_episodes[entity_id] = {
-                    "area_id": area_id,
-                    "heating": active_mode == MODE_HEATING,
-                    "start_ts": now_ts,
-                    "start_temp": room_temp_c,
-                    "pre_slope_c_per_min": pre_slope_c_per_min,
-                    "samples": [(now_ts, room_temp_c)],
-                    "window_open": False,
-                    "mode_changed": False,
-                    "recorded": False,
-                }
-            self._dead_time_last_active[entity_id] = active_mode
-            return
-
-        if window_open:
-            ep["window_open"] = True
-        if ep["heating"] != (active_mode == MODE_HEATING):
-            ep["mode_changed"] = True
-        if not ep["recorded"]:
-            if now_ts - ep["start_ts"] > max_episode_s:
-                ep["recorded"] = True
-            else:
-                samples: list[tuple[float, float]] = ep["samples"]
-                if now_ts - samples[-1][0] >= sample_interval_s:
-                    samples.append((now_ts, room_temp_c))
-                progress_c = (room_temp_c - ep["start_temp"]) if ep["heating"] else (ep["start_temp"] - room_temp_c)
-                if progress_c >= 1.0 and not ep["window_open"] and not ep["mode_changed"]:
-                    measured_lag = estimate_dead_time_minutes(
-                        samples,
-                        command_ts=ep["start_ts"],
-                        heating=ep["heating"],
-                        slope_threshold_c_per_min=0.06,
-                    )
-                    self._ac_overdrive.record_dead_time_episode(
-                        entity_id,
-                        heating=ep["heating"],
-                        measured_lag_min=measured_lag,
-                        progress_c=progress_c,
-                        pre_slope_c_per_min=ep["pre_slope_c_per_min"],
-                        window_open=ep["window_open"],
-                        mode_changed=ep["mode_changed"],
-                    )
-                    ep["recorded"] = True
-        self._dead_time_last_active[entity_id] = active_mode
 
     def price_status(self) -> dict | None:
         """Return current electricity price status for settings diagnostics."""
@@ -3219,31 +3173,38 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except Exception:  # noqa: BLE001
             _LOGGER.debug("RoomMind %s: failed to remove device registry entry", area_id, exc_info=True)
 
-        # Clean up in-memory state
-        self._window_manager.remove_room(area_id)
+        # Clean up in-memory state via unified room lifecycle registry
+        for participant in self._room_cleanup_participants():
+            participant.remove_room(area_id)
+        self._inverter_regime.reset_room(area_id)
         self._previous_modes.pop(area_id, None)
         self._last_valid_temps.pop(area_id, None)
-        self._ekf_training.remove_room(area_id)
-        self._inverter_regime.reset_room(area_id)
-        self._coil_dry_manager.remove_room(area_id)
-        self._air_quality.remove_room(area_id)
         self._prev_slope_sample.pop(area_id, None)
-        for dev_eid in [eid for eid, ep in self._dead_time_episodes.items() if ep.get("area_id") == area_id]:
-            self._dead_time_episodes.pop(dev_eid, None)
-            self._dead_time_last_active.pop(dev_eid, None)
-            self._dead_time_pre_history.pop(dev_eid, None)
         self._pending_predictions.pop(area_id, None)
-        self._residual_tracker.remove_room(area_id)
-        self._cover_orchestrator.remove_room(area_id)
         self._mode_on_since.pop(area_id, None)
+        self._room_coupling_last_temps.pop(area_id, None)
+        self._heat_source_states.pop(area_id, None)
         for registration in self._entity_platforms.values():
             registration.area_ids.discard(area_id)
-        self._model_manager.remove_room(area_id)
-        self._heat_source_states.pop(area_id, None)
         if self._history_store:
             await self.hass.async_add_executor_job(self._history_store.remove_room, area_id)
 
         await self.async_request_refresh()
+
+    def _room_cleanup_participants(self) -> tuple[_RoomCleanupParticipant, ...]:
+        """Return all per-room state managers supporting ``remove_room(area_id)``."""
+        return (
+            self._window_manager,
+            self._ekf_training,
+            self._coil_dry_manager,
+            self._air_quality,
+            self._residual_tracker,
+            self._cover_orchestrator,
+            self._model_manager,
+            self._room_coupling,
+            self._dead_time_tracker,
+            self._mold_manager,
+        )
 
     def cleanup_orphaned_entities(self) -> None:
         """Remove entities that no longer match any registered entity type.
@@ -3334,6 +3295,8 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         *,
         mold_prevention_active: bool = False,
         mold_prevention_delta: float = 0.0,
+        mold_risk_level: str = "ok",
+        mold_prevention_mode: str | None = None,
         tonight_override: str | None = None,
         sleep_device_heating: bool = False,
     ) -> ControlTargetPlan:
@@ -3345,6 +3308,8 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             schedule_blocks_cache=self._schedule_blocks_cache,
             mold_prevention_active=mold_prevention_active,
             mold_prevention_delta=mold_prevention_delta,
+            mold_risk_level=mold_risk_level,
+            mold_prevention_mode=mold_prevention_mode,
             tonight_override=tonight_override,
             sleep_device_heating=sleep_device_heating,
             price_signal=self._price_manager.signal,

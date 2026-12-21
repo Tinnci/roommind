@@ -233,26 +233,27 @@ def test_record_dead_time_episode_guardrails_and_manual_precedence() -> None:
     assert restored.get_state(eid).dead_time_cool_min == 3.0
 
 
-def _make_episode_coordinator():
-    from custom_components.roommind.coordinator import RoomMindCoordinator
+def _make_episode_tracker():
+    from custom_components.roommind.control.dead_time_tracker import DeadTimeEpisodeTracker
 
-    coord = RoomMindCoordinator.__new__(RoomMindCoordinator)
-    coord._ac_overdrive = ACOverdriveManager()
-    coord._dead_time_episodes = {}
-    coord._dead_time_last_active = {}
-    coord._dead_time_pre_history = {}
-    return coord
+    return DeadTimeEpisodeTracker(), ACOverdriveManager()
 
 
-def test_coordinator_harvests_clean_dead_time_episode_and_ignores_noise_tick() -> None:
+def test_tracker_harvests_clean_dead_time_episode_and_ignores_noise_tick() -> None:
     """Clean idle->heating run harvests FOPDT lag once and ignores a 0.1C tick."""
-    coord = _make_episode_coordinator()
+    tracker, mgr = _make_episode_tracker()
     eid = "climate.bedroom_ac"
 
     # Establish steady pre-start baseline while idle (0.0 C/min drift)
     for ts, temp in [(0.0, 16.0), (120.0, 16.0), (240.0, 16.0), (360.0, 16.0)]:
-        coord._track_dead_time_episode(
-            area_id="wo_shi", entity_id=eid, room_temp_c=temp, active_mode=None, window_open=False, now_ts=ts
+        tracker.observe(
+            area_id="wo_shi",
+            entity_id=eid,
+            room_temp_c=temp,
+            active_mode=None,
+            window_open=False,
+            now_ts=ts,
+            overdrive_manager=mgr,
         )
 
     # Start heating at t=480; t=600 ticks +0.1C (0.05 C/min < 0.06 noise floor); ramp starts at t=720 (+0.3C)
@@ -266,68 +267,79 @@ def test_coordinator_harvests_clean_dead_time_episode_and_ignores_noise_tick() -
         (1200.0, 17.5),
     ]
     for ts, temp in run:
-        coord._track_dead_time_episode(
-            area_id="wo_shi", entity_id=eid, room_temp_c=temp, active_mode="heating", window_open=False, now_ts=ts
+        tracker.observe(
+            area_id="wo_shi",
+            entity_id=eid,
+            room_temp_c=temp,
+            active_mode="heating",
+            window_open=False,
+            now_ts=ts,
+            overdrive_manager=mgr,
         )
 
-    st = coord._ac_overdrive.get_state(eid)
+    st = mgr.get_state(eid)
     # Ramp began between t=720 (lag=4.0m) and t=840 (lag=6.0m); recorded exactly once
     assert st.dead_time_heat_min == 4.0
     assert st.dead_time_heat_samples == (4.0,)
 
+    tracker.remove_room("wo_shi")
+    assert tracker._episodes == {}
+    assert tracker._last_active == {}
+    assert tracker._pre_history == {}
 
-def test_coordinator_rejects_dirty_dead_time_episodes_and_mid_run_restart() -> None:
+
+def test_tracker_rejects_dirty_dead_time_episodes_and_mid_run_restart() -> None:
     """Mid-run start, window open, mode flip, and strong pre-drift must not learn lag."""
-    coord = _make_episode_coordinator()
+    tracker, mgr = _make_episode_tracker()
     eid = "climate.bedroom_ac"
 
     # First observation already heating (simulates HA restart mid-run)
-    coord._track_dead_time_episode(
-        area_id="wo_shi", entity_id=eid, room_temp_c=16.0, active_mode="heating", window_open=False, now_ts=0.0
+    tracker.observe(
+        area_id="wo_shi", entity_id=eid, room_temp_c=16.0, active_mode="heating", window_open=False, now_ts=0.0, overdrive_manager=mgr
     )
-    coord._track_dead_time_episode(
-        area_id="wo_shi", entity_id=eid, room_temp_c=17.5, active_mode="heating", window_open=False, now_ts=600.0
+    tracker.observe(
+        area_id="wo_shi", entity_id=eid, room_temp_c=17.5, active_mode="heating", window_open=False, now_ts=600.0, overdrive_manager=mgr
     )
-    assert coord._ac_overdrive.get_state(eid).dead_time_heat_min is None
+    assert mgr.get_state(eid).dead_time_heat_min is None
 
     # Steady idle baseline then window opens mid-run
     for ts in (700.0, 820.0, 940.0, 1060.0):
-        coord._track_dead_time_episode(
-            area_id="wo_shi", entity_id=eid, room_temp_c=16.0, active_mode=None, window_open=False, now_ts=ts
+        tracker.observe(
+            area_id="wo_shi", entity_id=eid, room_temp_c=16.0, active_mode=None, window_open=False, now_ts=ts, overdrive_manager=mgr
         )
-    coord._track_dead_time_episode(
-        area_id="wo_shi", entity_id=eid, room_temp_c=16.0, active_mode="heating", window_open=False, now_ts=1180.0
+    tracker.observe(
+        area_id="wo_shi", entity_id=eid, room_temp_c=16.0, active_mode="heating", window_open=False, now_ts=1180.0, overdrive_manager=mgr
     )
-    coord._track_dead_time_episode(
-        area_id="wo_shi", entity_id=eid, room_temp_c=16.4, active_mode="heating", window_open=True, now_ts=1300.0
+    tracker.observe(
+        area_id="wo_shi", entity_id=eid, room_temp_c=16.4, active_mode="heating", window_open=True, now_ts=1300.0, overdrive_manager=mgr
     )
-    coord._track_dead_time_episode(
-        area_id="wo_shi", entity_id=eid, room_temp_c=17.2, active_mode="heating", window_open=False, now_ts=1420.0
+    tracker.observe(
+        area_id="wo_shi", entity_id=eid, room_temp_c=17.2, active_mode="heating", window_open=False, now_ts=1420.0, overdrive_manager=mgr
     )
-    assert coord._ac_overdrive.get_state(eid).dead_time_heat_min is None
+    assert mgr.get_state(eid).dead_time_heat_min is None
 
     # Reset idle, then mode switches heating -> cooling mid-run
-    coord._track_dead_time_episode(
-        area_id="wo_shi", entity_id=eid, room_temp_c=16.0, active_mode=None, window_open=False, now_ts=1500.0
+    tracker.observe(
+        area_id="wo_shi", entity_id=eid, room_temp_c=16.0, active_mode=None, window_open=False, now_ts=1500.0, overdrive_manager=mgr
     )
-    coord._track_dead_time_episode(
-        area_id="wo_shi", entity_id=eid, room_temp_c=16.0, active_mode="heating", window_open=False, now_ts=1620.0
+    tracker.observe(
+        area_id="wo_shi", entity_id=eid, room_temp_c=16.0, active_mode="heating", window_open=False, now_ts=1620.0, overdrive_manager=mgr
     )
-    coord._track_dead_time_episode(
-        area_id="wo_shi", entity_id=eid, room_temp_c=16.0, active_mode="cooling", window_open=False, now_ts=1740.0
+    tracker.observe(
+        area_id="wo_shi", entity_id=eid, room_temp_c=16.0, active_mode="cooling", window_open=False, now_ts=1740.0, overdrive_manager=mgr
     )
-    coord._track_dead_time_episode(
-        area_id="wo_shi", entity_id=eid, room_temp_c=17.2, active_mode="heating", window_open=False, now_ts=1860.0
+    tracker.observe(
+        area_id="wo_shi", entity_id=eid, room_temp_c=17.2, active_mode="heating", window_open=False, now_ts=1860.0, overdrive_manager=mgr
     )
-    assert coord._ac_overdrive.get_state(eid).dead_time_heat_min is None
+    assert mgr.get_state(eid).dead_time_heat_min is None
 
     # Strong pre-start cooling drift (-0.5C in 10m = -0.05 C/min) must be rejected
     for ts, temp in [(2000.0, 17.0), (2300.0, 16.75), (2600.0, 16.5)]:
-        coord._track_dead_time_episode(
-            area_id="wo_shi", entity_id=eid, room_temp_c=temp, active_mode=None, window_open=False, now_ts=ts
+        tracker.observe(
+            area_id="wo_shi", entity_id=eid, room_temp_c=temp, active_mode=None, window_open=False, now_ts=ts, overdrive_manager=mgr
         )
     for ts, temp in [(2720.0, 16.5), (2840.0, 16.5), (2960.0, 16.9), (3080.0, 17.6)]:
-        coord._track_dead_time_episode(
-            area_id="wo_shi", entity_id=eid, room_temp_c=temp, active_mode="heating", window_open=False, now_ts=ts
+        tracker.observe(
+            area_id="wo_shi", entity_id=eid, room_temp_c=temp, active_mode="heating", window_open=False, now_ts=ts, overdrive_manager=mgr
         )
-    assert coord._ac_overdrive.get_state(eid).dead_time_heat_min is None
+    assert mgr.get_state(eid).dead_time_heat_min is None

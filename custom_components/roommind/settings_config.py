@@ -54,6 +54,7 @@ SETTINGS_SCHEMA: dict[vol.Marker, object] = {
     vol.Optional("mold_notifications_enabled"): bool,
     vol.Optional("mold_notification_targets"): [_NOTIFICATION_TARGET_SCHEMA],
     vol.Optional("mold_prevention_enabled"): bool,
+    vol.Optional("mold_prevention_mode"): vol.In(["off", "occupied_only", "critical_only", "always"]),
     vol.Optional("mold_prevention_intensity"): vol.In(["light", "medium", "strong"]),
     vol.Optional("mold_prevention_notify_enabled"): bool,
     vol.Optional("mold_prevention_notify_targets"): [_NOTIFICATION_TARGET_SCHEMA],

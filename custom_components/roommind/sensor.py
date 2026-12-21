@@ -142,6 +142,19 @@ class RoomMindModeSensor(_RoomMindBaseSensor):
             return str(val) if val in {"idle", "heating", "cooling", "dry", "fan_only"} else None
         return None
 
+    @property
+    def extra_state_attributes(self) -> dict[str, object] | None:
+        """Expose policy decision reason and weather advisory for diagnostics."""
+        room = (self.coordinator.data or {}).get("rooms", {}).get(self._area_id)
+        if not room:
+            return None
+        attrs: dict[str, object] = {}
+        for key in ("decision_reason", "occupancy_vacant", "mold_risk_level", "weather_advisory"):
+            val = room.get(key)
+            if val is not None:
+                attrs[key] = val
+        return attrs or None
+
 
 class RoomMindTemperatureSensor(_RoomMindBaseSensor):
     """Sensor exposing the fused room temperature in °C."""

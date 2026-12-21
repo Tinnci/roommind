@@ -59,6 +59,7 @@ class TargetResolutionResult:
     price_level: str | None = None
     price_shift_heat: float = 0.0
     price_shift_cool: float = 0.0
+    reason_code: str = "comfort"
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +82,7 @@ class ControlTargetPlan:
     price_level: str | None = None
     price_shift_heat: float = 0.0
     price_shift_cool: float = 0.0
+    reason_code: str = "comfort"
 
 
 def _cap_vacant(room: dict[str, Any], targets: TargetTemps) -> TargetTemps:
@@ -110,6 +112,8 @@ async def prepare_control_target_plan(
     schedule_blocks_cache: dict[str, dict] | None = None,
     mold_prevention_active: bool = False,
     mold_prevention_delta: float = 0.0,
+    mold_risk_level: str = "ok",
+    mold_prevention_mode: str | None = None,
     now: float | None = None,
     tonight_override: str | None = None,
     sleep_device_heating: bool = False,
@@ -177,7 +181,21 @@ async def prepare_control_target_plan(
         room_deep_vacant=occupancy_deep_vacant,
     )
 
-    effective_mold_delta = mold_prevention_delta if mold_prevention_active else 0.0
+    effective_mold_mode = mold_prevention_mode or settings.get("mold_prevention_mode") or "always"
+    base_is_off = base.targets.heat is None and base.targets.cool is None
+    if not mold_prevention_active or effective_mold_mode == "off":
+        effective_mold_delta = 0.0
+    elif effective_mold_mode == "critical_only":
+        effective_mold_delta = mold_prevention_delta if mold_risk_level == "critical" else 0.0
+    elif effective_mold_mode == "occupied_only":
+        effective_mold_delta = (
+            mold_prevention_delta
+            if (not presence_away and not occupancy_deep_vacant and not base_is_off)
+            else 0.0
+        )
+    else:
+        effective_mold_delta = mold_prevention_delta
+
     shifted_targets, (shift_heat, shift_cool) = price_shifted(
         base.targets,
         resolved_at,
@@ -219,6 +237,17 @@ async def prepare_control_target_plan(
             resolver, effective_sleep_ramp_c, cool_ramp_c=effective_cool_ramp_c
         )
 
+    if effective_mold_delta > 0 and (base_is_off or targets.heat != shifted_targets.heat):
+        reason_code = "mold_critical" if mold_risk_level == "critical" else "mold_prevention"
+    elif clock_sleep_blocked_by_vacancy and occupancy_deep_vacant:
+        reason_code = "sleep_empty_blocked"
+    elif coupled_offset_active and targets.heat is not None:
+        reason_code = "coupled_blanket"
+    elif phase_status.phase == "sleep" and (effective_sleep_ramp_c > 0 or effective_cool_ramp_c > 0):
+        reason_code = "sleep_ramp"
+    else:
+        reason_code = base.reason_code
+
     return ControlTargetPlan(
         targets=targets,
         resolver=resolver,
@@ -236,6 +265,7 @@ async def prepare_control_target_plan(
         price_level=price_signal.level_at(resolved_at) if price_signal is not None else None,
         price_shift_heat=shift_heat,
         price_shift_cool=shift_cool,
+        reason_code=reason_code,
     )
 
 
@@ -295,27 +325,47 @@ def resolve_room_targets(
     vacation_active = vacation_until is not None and now < vacation_until and settings.get("vacation_temp") is not None
     if (override_active and not override_suppressed) or vacation_active or presence_away:
         targets = resolve_with_blocks(None)
-        return TargetResolutionResult(targets, clear_expired_override, clear_expired_vacation)
+        if override_active and not override_suppressed:
+            reason = "override"
+        elif vacation_active:
+            reason = "vacation"
+        else:
+            reason = "presence_away"
+        return TargetResolutionResult(targets, clear_expired_override, clear_expired_vacation, reason_code=reason)
 
     if not schedule_entity_id:
         targets = resolve_with_blocks(None)
+        reason = "comfort"
         if room_deep_vacant:
             targets = TargetTemps(heat=None, cool=None)
+            reason = "occupancy_deep_vacant"
         elif room_vacant:
             targets = _cap_vacant(room, targets)
+            reason = "occupancy_vacant"
         return TargetResolutionResult(
-            targets, clear_expired_override, clear_expired_vacation, occupancy_vacant=room_vacant or room_deep_vacant
+            targets,
+            clear_expired_override,
+            clear_expired_vacation,
+            occupancy_vacant=room_vacant or room_deep_vacant,
+            reason_code=reason,
         )
 
     state_unavailable = schedule_state is None or schedule_state in ("unavailable", "unknown")
     if state_unavailable:
         targets = resolve_with_blocks(schedule_blocks) if schedule_blocks is not None else resolve_with_blocks(None)
+        reason = "schedule_fallback"
         if room_deep_vacant:
             targets = TargetTemps(heat=None, cool=None)
+            reason = "occupancy_deep_vacant"
         elif room_vacant:
             targets = _cap_vacant(room, targets)
+            reason = "occupancy_vacant"
         return TargetResolutionResult(
-            targets, clear_expired_override, clear_expired_vacation, occupancy_vacant=room_vacant or room_deep_vacant
+            targets,
+            clear_expired_override,
+            clear_expired_vacation,
+            occupancy_vacant=room_vacant or room_deep_vacant,
+            reason_code=reason,
         )
 
     if schedule_state == SCHEDULE_STATE_ON:
@@ -328,16 +378,25 @@ def resolve_room_targets(
                 comfort_cool,
                 block_temp_converter,
             )
+        reason = "schedule"
         if room_deep_vacant:
             targets = TargetTemps(heat=None, cool=None)
+            reason = "occupancy_deep_vacant"
         elif room_vacant:
             targets = _cap_vacant(room, targets)
+            reason = "occupancy_vacant"
         return TargetResolutionResult(
-            targets, clear_expired_override, clear_expired_vacation, occupancy_vacant=room_vacant or room_deep_vacant
+            targets,
+            clear_expired_override,
+            clear_expired_vacation,
+            occupancy_vacant=room_vacant or room_deep_vacant,
+            reason_code=reason,
         )
 
     if settings.get("schedule_off_action", "eco") == "off":
         targets = TargetTemps(heat=None, cool=None)
+        reason = "schedule_off"
     else:
         targets = TargetTemps(heat=eco_heat, cool=eco_cool)
-    return TargetResolutionResult(targets, clear_expired_override, clear_expired_vacation)
+        reason = "schedule_eco"
+    return TargetResolutionResult(targets, clear_expired_override, clear_expired_vacation, reason_code=reason)

@@ -303,3 +303,57 @@ async def test_explicit_override_blanket_or_entity_still_protects_empty_room() -
     plan_entity = await prepare_control_target_plan(hass_entity, room_entity, {}, now=now)
     assert plan_entity.occupancy_vacant is False
     assert plan_entity.targets == TargetTemps(heat=24.0, cool=25.0)
+
+
+@pytest.mark.asyncio
+async def test_mold_prevention_mode_scoping_and_reason_codes() -> None:
+    """critical_only blocks warning restarts on schedule_off; critical still overrides."""
+    tz = dt_util.DEFAULT_TIME_ZONE
+    now = datetime(2026, 12, 21, 7, 10, tzinfo=tz).timestamp()
+    sched = State("schedule.wo_shi", "off")
+    hass = _hass_with_states({"schedule.wo_shi": sched})
+    room = {
+        "area_id": "wo_shi",
+        "eco_heat": 19.0,
+        "eco_cool": 27.0,
+        "schedules": [{"entity_id": "schedule.wo_shi"}],
+    }
+    settings = {"schedule_off_action": "off", "mold_prevention_mode": "critical_only"}
+
+    plan_warn = await prepare_control_target_plan(
+        hass,
+        room,
+        settings,
+        mold_prevention_active=True,
+        mold_prevention_delta=2.0,
+        mold_risk_level="warning",
+        now=now,
+    )
+    assert plan_warn.force_off is True
+    assert plan_warn.reason_code == "schedule_off"
+
+    plan_crit = await prepare_control_target_plan(
+        hass,
+        room,
+        settings,
+        mold_prevention_active=True,
+        mold_prevention_delta=2.0,
+        mold_risk_level="critical",
+        now=now,
+    )
+    assert plan_crit.force_off is False
+    assert plan_crit.targets.heat == 21.0
+    assert plan_crit.reason_code == "mold_critical"
+
+    # occupied_only must also stay off when the schedule is off
+    plan_occ = await prepare_control_target_plan(
+        hass,
+        room,
+        {"schedule_off_action": "off", "mold_prevention_mode": "occupied_only"},
+        mold_prevention_active=True,
+        mold_prevention_delta=2.0,
+        mold_risk_level="critical",
+        now=now,
+    )
+    assert plan_occ.force_off is True
+    assert plan_occ.reason_code == "schedule_off"

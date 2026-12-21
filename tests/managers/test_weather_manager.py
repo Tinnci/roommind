@@ -59,6 +59,29 @@ async def test_forecast_entry_without_temperature():
     assert result[1]["cloud_coverage"] == 80
 
 
+@pytest.mark.asyncio
+async def test_forecast_ttl_caches_and_fetches_daily_once():
+    """With min_interval_seconds>0, repeated calls reuse cached hourly + daily forecasts."""
+    hass = _make_hass()
+    hass.states.get = MagicMock(return_value=_make_available_state())
+    hass.services.async_call = AsyncMock(
+        side_effect=[
+            {"weather.home": {"forecast": [{"temperature": 7.0, "humidity": 43}]}},
+            {"weather.home": {"forecast": [{"temperature": 12.0, "templow": 6.0, "humidity": 53}]}},
+        ]
+    )
+
+    mgr = WeatherManager(hass)
+    settings = {"weather_entity": "weather.home"}
+    first = await mgr.async_read_forecast(settings, min_interval_seconds=1800.0)
+    second = await mgr.async_read_forecast(settings, min_interval_seconds=1800.0)
+
+    assert first == second
+    assert len(mgr.daily_forecast) == 1
+    assert mgr.daily_forecast[0]["templow"] == 6.0
+    assert hass.services.async_call.call_count == 2
+
+
 # --- extract_cloud_series ---
 
 
