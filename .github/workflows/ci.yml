@@ -120,7 +120,7 @@ jobs:
 
       - name: Build frontend
         working-directory: frontend
-        run: bun --bun vite build
+        run: bun --bun vite build && bun --bun vite build -c vite.card.config.ts && bun scripts/check-bundles.mjs
 
       - name: Build installable package
         env:
