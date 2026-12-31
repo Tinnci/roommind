@@ -73,10 +73,10 @@ dev = [
 ]
 
 [tool.uv]
-# Home Assistant 2026.9.4 pins vulnerable dev-only transitive versions.
+# Home Assistant 2026.10.4 pins vulnerable dev-only transitive versions.
 # Keep the development environment on patched releases until upstream catches up.
 override-dependencies = [
     "cryptography>=50.0.0,<51",
-    "pillow>=12.3.0,<13",
+    "pillow>=13.0.0,<14",
     "pyjwt>=2.15.0,<3",
 ]
