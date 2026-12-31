@@ -174,6 +174,10 @@ def estimate_soft_thermal_load(
         return SoftThermalLoadEstimate("off", 0.0, plume_delta, net_rate, "hvac_action", "high", False)
 
     if action_norm in ("heating", "preheating", "cooling"):
+        if net_rate is not None and net_rate < -0.15:
+            return SoftThermalLoadEstimate(
+                "idle_suspected", 0.0, plume_delta, net_rate, "hvac_action", "low", False
+            )
         lf = 0.7
         if net_rate is not None:
             lf = max(0.3, min(1.0, net_rate / 1.8))

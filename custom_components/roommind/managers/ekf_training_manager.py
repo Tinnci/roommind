@@ -13,6 +13,10 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
+# Skip idle parameter learning immediately after heating/cooling stops so fast
+# post-shutoff air-plume/wall-equilibration drops do not inflate U (alpha).
+POST_ACTIVE_SETTLING_MINUTES = 15.0
+
 
 class EkfTrainingManager:
     """Manages EKF training accumulation and batched updates per room."""
@@ -23,6 +27,7 @@ class EkfTrainingManager:
         self._accumulated_mode: dict[str, str] = {}
         self._accumulated_pf: dict[str, float] = {}
         self._accumulated_q_vent: dict[str, float] = {}
+        self._settling_remaining: dict[str, float] = {}
         self._interrupted: set[str] = set()
         self.last_temps: dict[str, float] = {}
 
@@ -144,6 +149,20 @@ class EkfTrainingManager:
                     q_vent=q_vent,
                     current_observations=current_observations,
                 )
+                if prev_mode in ("heating", "cooling") and ekf_mode == "idle":
+                    self._settling_remaining[area_id] = POST_ACTIVE_SETTLING_MINUTES
+                elif ekf_mode in ("heating", "cooling"):
+                    self._settling_remaining.pop(area_id, None)
+
+            if ekf_mode == "idle" and area_id in self._settling_remaining:
+                remaining = self._settling_remaining[area_id] - dt_minutes
+                if remaining > 0.0:
+                    self._settling_remaining[area_id] = remaining
+                else:
+                    self._settling_remaining.pop(area_id, None)
+                self._model_manager.observe_temperature(area_id, current_temp)
+                self.last_temps[area_id] = current_temp
+                return
 
             old_dt = self._accumulated_dt.get(area_id, 0.0)
             new_dt = old_dt + dt_minutes
@@ -234,6 +253,7 @@ class EkfTrainingManager:
         self._accumulated_mode.pop(area_id, None)
         self._accumulated_pf.pop(area_id, None)
         self._accumulated_q_vent.pop(area_id, None)
+        self._settling_remaining.pop(area_id, None)
         self._interrupted.add(area_id)
 
     def remove_room(self, area_id: str) -> None:

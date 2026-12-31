@@ -246,6 +246,50 @@ class TestProcess:
         assert first_call.args[3] == "heat"
         assert mgr._accumulated_mode["r1"] == "cool"
 
+    def test_post_active_idle_settling_observes_temp_without_updating_alpha(self, mgr, model_manager):
+        """After heating stops, the first 15 min of idle only track T instead of inflating alpha."""
+        mgr._accumulated_dt["r1"] = 5.0
+        mgr._accumulated_mode["r1"] = "heating"
+        mgr._accumulated_pf["r1"] = 1.0
+        mgr.process(
+            "r1",
+            **{**self.COMMON, "dt_minutes": 5.0},
+            ekf_mode="idle",
+            ekf_pf=0.0,
+            window_open=False,
+            raw_open=False,
+        )
+        # Active batch flushed once, idle settling started (10 min left)
+        assert model_manager.update.call_count == 1
+        assert model_manager.update.call_args.args[3] == "heating"
+        model_manager.observe_temperature.assert_called_once_with("r1", 20.0)
+        assert "r1" not in mgr._accumulated_mode
+
+        # Next 10 min of idle still inside settling window -> no EKF update
+        mgr.process(
+            "r1",
+            **{**self.COMMON, "current_temp": 19.6, "dt_minutes": 10.0},
+            ekf_mode="idle",
+            ekf_pf=0.0,
+            window_open=False,
+            raw_open=False,
+        )
+        assert model_manager.update.call_count == 1
+        assert model_manager.observe_temperature.call_count == 2
+        assert "r1" not in mgr._settling_remaining
+
+        # After settling expires, normal idle accumulation resumes
+        mgr.process(
+            "r1",
+            **{**self.COMMON, "current_temp": 19.4, "dt_minutes": EKF_UPDATE_MIN_DT},
+            ekf_mode="idle",
+            ekf_pf=0.0,
+            window_open=False,
+            raw_open=False,
+        )
+        assert model_manager.update.call_count == 2
+        assert model_manager.update.call_args.args[3] == "idle"
+
     def test_power_fraction_weighted_average(self, mgr, model_manager):
         """Power fraction should be weighted by dt_minutes."""
         mgr._accumulated_dt["r1"] = 1.0

@@ -69,3 +69,21 @@ def test_overdrive_tapers_deadband_in_approach_and_cruise() -> None:
     )
     assert cruise_diag["regime"] == "cruise"
     assert cruise_sp < rec_sp
+
+
+def test_hvac_action_with_negative_net_rate_blocks_training() -> None:
+    """Strongly negative net rate during active hvac_action must not poison beta_h/beta_c."""
+    est = estimate_soft_thermal_load(
+        hvac_mode="heat",
+        hvac_action="heating",
+        expected_mode="heating",
+        power_w=None,
+        room_temp_c=19.4,
+        ac_internal_temp_c=23.0,
+        outdoor_temp_c=10.1,
+        temp_slope_c_per_h=-3.97,
+        alpha=0.32,
+    )
+    assert est.stage == "idle_suspected"
+    assert est.load_fraction == 0.0
+    assert est.supports_training is False
