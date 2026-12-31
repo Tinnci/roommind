@@ -1679,9 +1679,9 @@ class MPCController:
         if service == "set_hvac_mode" and data.get("hvac_mode") == "off" and eid:
             _LOGGER.info(
                 "RoomMind %s: idling/turning off %s (climate_mode=%s, prev_state=%s)",
-                self.room.get("area_id", "unknown"),
+                self._area_id,
                 eid,
-                self.room.get("climate_mode", "auto"),
+                self.room_config.get("climate_mode", "auto"),
                 state.state if state is not None else "unknown",
             )
             return await self._async_idle_device(eid, targets=self._idle_targets)

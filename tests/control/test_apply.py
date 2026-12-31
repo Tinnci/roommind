@@ -1290,6 +1290,34 @@ async def test_call_skips_redundant_hvac_mode():
 
 
 @pytest.mark.asyncio
+async def test_call_set_hvac_mode_off_idles_without_attribute_error():
+    """Calling _call with set_hvac_mode=off logs area/mode and delegates to idle."""
+    hass = build_hass()
+    state = MagicMock()
+    state.state = "heat"
+    state.attributes = {"hvac_modes": ["heat", "off"], "min_temp": 5.0}
+    hass.states.get = MagicMock(return_value=state)
+
+    room = make_room()
+    mgr = RoomModelManager()
+    ctrl = MPCController(
+        hass,
+        room,
+        model_manager=mgr,
+        outdoor_temp=5.0,
+        settings={},
+        has_external_sensor=True,
+    )
+    ctrl._idle_targets = MagicMock(heat=None, cool=None)
+    result = await ctrl._call("set_hvac_mode", {"entity_id": "climate.living_trv", "hvac_mode": "off"})
+    assert result.entity_id == "climate.living_trv"
+    assert any(
+        call.args[:3] == ("climate", "set_hvac_mode", {"entity_id": "climate.living_trv", "hvac_mode": "off"})
+        for call in hass.services.async_call.await_args_list
+    )
+
+
+@pytest.mark.asyncio
 async def test_call_service_exception_caught():
     """Exception in service call is caught."""
     hass = build_hass()

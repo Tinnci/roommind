@@ -165,9 +165,9 @@ class RoomMindComfortClimate(_RoomMindClimate):
     """
 
     _attr_icon = "mdi:home-thermometer"
-    _attr_hvac_modes = (HVACMode.AUTO,)
+    _attr_hvac_modes = [HVACMode.AUTO]
     _attr_hvac_mode = HVACMode.AUTO
-    _attr_preset_modes = ("schedule", "hold")
+    _attr_preset_modes = ["schedule", "hold"]
     _attr_supported_features = ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.PRESET_MODE
 
     def __init__(self, coordinator: RoomMindCoordinator, area_id: str) -> None:
@@ -216,8 +216,10 @@ class RoomMindComfortClimate(_RoomMindClimate):
         live = self._live
         room = self._room
         settings = self.coordinator.hass.data[DOMAIN]["store"].get_settings()
-        thermal_load = live.get("thermal_load_status") if isinstance(live.get("thermal_load_status"), dict) else {}
-        sleep_status = live.get("sleep_device_status") if isinstance(live.get("sleep_device_status"), dict) else {}
+        raw_thermal_load = live.get("thermal_load_status")
+        thermal_load: dict[str, Any] = raw_thermal_load if isinstance(raw_thermal_load, dict) else {}
+        raw_sleep_status = live.get("sleep_device_status")
+        sleep_status: dict[str, Any] = raw_sleep_status if isinstance(raw_sleep_status, dict) else {}
         get_sleep_override = getattr(self.coordinator, "get_tonight_sleep_override", None)
         sleep_phase = (
             get_sleep_override(self._area_id) if callable(get_sleep_override) else None
@@ -308,7 +310,7 @@ class RoomMindOverrideClimate(_RoomMindClimate):
 
     _attr_icon = "mdi:thermometer-alert"
     _attr_entity_registry_enabled_default = False
-    _attr_hvac_modes = (HVACMode.OFF, HVACMode.AUTO)
+    _attr_hvac_modes = [HVACMode.OFF, HVACMode.AUTO]
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.TURN_ON | ClimateEntityFeature.TURN_OFF
     )
