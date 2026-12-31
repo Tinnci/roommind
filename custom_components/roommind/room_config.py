@@ -176,9 +176,7 @@ ROOM_CONFIG_SCHEMA: dict[vol.Marker, object] = {
                 vol.Optional("max_setpoint_offset_c"): vol.Any(
                     None, vol.All(vol.Coerce(float), vol.Range(min=0, max=10))
                 ),
-                vol.Optional("dead_time_minutes"): vol.Any(
-                    None, vol.All(vol.Coerce(float), vol.Range(min=0, max=30))
-                ),
+                vol.Optional("dead_time_minutes"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0, max=30))),
                 vol.Optional("coil_dry", default=COIL_DRY_INHERIT): vol.In(COIL_DRY_OVERRIDES),
                 vol.Optional("coil_dry_minutes", default=0): vol.All(vol.Coerce(int), vol.Range(min=0, max=60)),
                 vol.Optional("coil_dry_mode", default=""): vol.In(["", *COIL_DRY_MODES]),
@@ -295,9 +293,7 @@ ROOM_CONFIG_SCHEMA: dict[vol.Marker, object] = {
     vol.Optional("occupancy_eco_delay_minutes"): vol.All(vol.Coerce(int), vol.Range(min=1, max=240)),
     vol.Optional("occupancy_off_delay_minutes"): vol.Any(None, vol.All(vol.Coerce(int), vol.Range(min=0, max=720))),
     vol.Optional("co2_sensor"): str,
-    vol.Optional("co2_threshold"): vol.All(
-        vol.Coerce(int), vol.Range(min=MIN_CO2_THRESHOLD, max=MAX_CO2_THRESHOLD)
-    ),
+    vol.Optional("co2_threshold"): vol.All(vol.Coerce(int), vol.Range(min=MIN_CO2_THRESHOLD, max=MAX_CO2_THRESHOLD)),
     vol.Optional("voc_sensor"): str,
     vol.Optional("voc_threshold"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0.001, max=1e6))),
     vol.Optional("pm25_sensor"): str,

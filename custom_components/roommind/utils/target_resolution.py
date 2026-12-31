@@ -189,9 +189,7 @@ async def prepare_control_target_plan(
         effective_mold_delta = mold_prevention_delta if mold_risk_level == "critical" else 0.0
     elif effective_mold_mode == "occupied_only":
         effective_mold_delta = (
-            mold_prevention_delta
-            if (not presence_away and not occupancy_deep_vacant and not base_is_off)
-            else 0.0
+            mold_prevention_delta if (not presence_away and not occupancy_deep_vacant and not base_is_off) else 0.0
         )
     else:
         effective_mold_delta = mold_prevention_delta
@@ -220,13 +218,9 @@ async def prepare_control_target_plan(
     night_active = phase_status.night_active
     sleep_ramp_c = max(0.0, float(room.get("sleep_temp_ramp_c") or 0.0))
     coupled_offset_c = max(0.0, float(room.get("sleep_coupled_offset_c") or 0.0))
-    coupled_offset_active = bool(
-        phase_status.phase == "sleep" and coupled_offset_c > 0 and sleep_device_heating
-    )
+    coupled_offset_active = bool(phase_status.phase == "sleep" and coupled_offset_c > 0 and sleep_device_heating)
     effective_sleep_ramp_c = (
-        sleep_ramp_c + (coupled_offset_c if coupled_offset_active else 0.0)
-        if phase_status.phase == "sleep"
-        else 0.0
+        sleep_ramp_c + (coupled_offset_c if coupled_offset_active else 0.0) if phase_status.phase == "sleep" else 0.0
     )
     # Coupled sleep-device offsets (e.g., heated blanket) only reduce heating demand;
     # never push cooling targets upward.

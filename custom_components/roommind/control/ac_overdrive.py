@@ -116,9 +116,7 @@ class ACOverdriveManager:
 
         state = self.get_state(entity_id)
         eff_demand = max(0.0, min(1.0, float(demand)))
-        effective_max_offset = (
-            self._DEFAULT_MAX_OFFSET if max_offset_c is None else max(0.0, float(max_offset_c))
-        )
+        effective_max_offset = self._DEFAULT_MAX_OFFSET if max_offset_c is None else max(0.0, float(max_offset_c))
 
         # If max_offset_c explicitly disables offset (0), bypass overdrive cleanly.
         if effective_max_offset == 0.0:
@@ -184,7 +182,9 @@ class ACOverdriveManager:
                 taper = max(0.25, min(1.0, room_err / 1.2))
                 drive = max(
                     0.0,
-                    taper * state.deadband_c + state.response_gain * eff_demand * room_err + 0.5 * state.integral_trim_c,
+                    taper * state.deadband_c
+                    + state.response_gain * eff_demand * room_err
+                    + 0.5 * state.integral_trim_c,
                 )
                 cap = min(limit_c, target_c + effective_max_offset)
                 raw = target_c + intake_comp + drive
@@ -210,7 +210,9 @@ class ACOverdriveManager:
                 taper = max(0.25, min(1.0, room_err / 1.2))
                 drive = max(
                     0.0,
-                    taper * state.deadband_c + state.response_gain * eff_demand * room_err + 0.5 * state.integral_trim_c,
+                    taper * state.deadband_c
+                    + state.response_gain * eff_demand * room_err
+                    + 0.5 * state.integral_trim_c,
                 )
                 cap = max(limit_c, target_c - effective_max_offset)
                 raw = target_c - intake_comp - drive

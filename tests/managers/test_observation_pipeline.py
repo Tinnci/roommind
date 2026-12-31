@@ -64,9 +64,7 @@ def test_reconcile_room_evidence_updates_matching_statuses_only() -> None:
             context_id="ctx-1",
         )
     )
-    ledger.record_tcl_event(
-        {"context_id": "ctx-1", "transport_outcome": "accepted_by_lan", "outcome": "applied"}
-    )
+    ledger.record_tcl_event({"context_id": "ctx-1", "transport_outcome": "accepted_by_lan", "outcome": "applied"})
     room = {
         "device_actuation_status": [{"entity_id": "climate.ac", "context_id": "ctx-1", "acceptance": "pending"}],
         "night_control_status": [{"entity_id": "light.ac", "context_id": "missing", "acceptance": "pending"}],

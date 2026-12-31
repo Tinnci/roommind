@@ -189,9 +189,7 @@ class TestCoverageGaps:
 
         mock_registry.async_remove.assert_not_called()
 
-    def test_cleanup_orphaned_entities_removes_control_entities_for_monitor_only_room(
-        self, hass, mock_config_entry
-    ):
+    def test_cleanup_orphaned_entities_removes_control_entities_for_monitor_only_room(self, hass, mock_config_entry):
         """Monitor-only rooms keep monitor sensors and drop control-only entities."""
         from custom_components.roommind.const import DOMAIN
 

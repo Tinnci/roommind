@@ -222,8 +222,10 @@ class RoomMindComfortClimate(_RoomMindClimate):
         sleep_status: dict[str, Any] = raw_sleep_status if isinstance(raw_sleep_status, dict) else {}
         get_sleep_override = getattr(self.coordinator, "get_tonight_sleep_override", None)
         sleep_phase = (
-            get_sleep_override(self._area_id) if callable(get_sleep_override) else None
-        ) or live.get("sleep_phase") or sleep_status.get("phase")
+            (get_sleep_override(self._area_id) if callable(get_sleep_override) else None)
+            or live.get("sleep_phase")
+            or sleep_status.get("phase")
+        )
         return {
             "heat_target": live.get("heat_target"),
             "cool_target": live.get("cool_target"),
@@ -271,7 +273,10 @@ class RoomMindComfortClimate(_RoomMindClimate):
         active_ac_modes: set[str] = set()
         hass = getattr(self.coordinator, "hass", None)
         if hass is not None:
-            for eid in (*room.get("acs", ()), *(d.get("entity_id") for d in room.get("devices", ()) if isinstance(d, dict))):
+            for eid in (
+                *room.get("acs", ()),
+                *(d.get("entity_id") for d in room.get("devices", ()) if isinstance(d, dict)),
+            ):
                 if not eid:
                     continue
                 st = hass.states.get(eid)

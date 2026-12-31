@@ -121,7 +121,9 @@ def is_room_vacant_since_before(
 
 def is_room_vacant(hass: HomeAssistant, room: dict, now: float) -> bool:
     """Return True once every healthy occupancy sensor has been off for the eco delay."""
-    delay_raw = room.get("occupancy_eco_delay_minutes", room.get("occupancy_eco_delay", DEFAULT_OCCUPANCY_ECO_DELAY_MINUTES))
+    delay_raw = room.get(
+        "occupancy_eco_delay_minutes", room.get("occupancy_eco_delay", DEFAULT_OCCUPANCY_ECO_DELAY_MINUTES)
+    )
     delay_minutes = float(DEFAULT_OCCUPANCY_ECO_DELAY_MINUTES if delay_raw is None else delay_raw)
     return _all_healthy_sensors_off_for(hass, room, now, delay_minutes)
 

@@ -37,7 +37,7 @@ _ATTR_SERVICE_DATA = "service_data"
 def _as_float(value: Any) -> float | None:
     try:
         return float(value) if value is not None else None
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 

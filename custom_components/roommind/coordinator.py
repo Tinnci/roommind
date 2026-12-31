@@ -168,17 +168,15 @@ _NO_AIR_QUALITY: dict[str, Any] = {
 
 def has_air_quality_sensor(room: dict) -> bool:
     """Return True if an indoor room monitors CO2, VOC, or PM2.5."""
-    return (
-        bool(room.get("co2_sensor") or room.get("voc_sensor") or room.get("pm25_sensor") or room.get("pm25_sensors"))
-        and not room.get("is_outdoor", False)
-    )
+    return bool(
+        room.get("co2_sensor") or room.get("voc_sensor") or room.get("pm25_sensor") or room.get("pm25_sensors")
+    ) and not room.get("is_outdoor", False)
 
 
 def has_climate_control_devices(room: dict) -> bool:
     """Return True if an indoor room has at least one active climate control device."""
     return bool(
-        not room.get("is_outdoor", False)
-        and (room.get("devices") or room.get("thermostats") or room.get("acs"))
+        not room.get("is_outdoor", False) and (room.get("devices") or room.get("thermostats") or room.get("acs"))
     )
 
 
@@ -593,7 +591,11 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.hass,
                 (
                     *climate_devices.all_entity_ids,
-                    *(config["entity_id"] for config in room.get("night_controls", []) or [] if config.get("entity_id")),
+                    *(
+                        config["entity_id"]
+                        for config in room.get("night_controls", []) or []
+                        if config.get("entity_id")
+                    ),
                 ),
             )
             device_action = self._observe_device_action(room)
@@ -1118,7 +1120,11 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         last_pf, last_mix = self._last_room_pf_mix.get(area_id, (0.0, 0.0))
         ekf_pred_temp: float | None = None
         ekf_pred_var: float | None = None
-        if observations and self.outdoor_temp_effective is not None and self._model_manager.get_confidence(area_id) >= 0.3:
+        if (
+            observations
+            and self.outdoor_temp_effective is not None
+            and self._model_manager.get_confidence(area_id) >= 0.3
+        ):
             model = self._model_manager.get_model(area_id)
             prev_mode = self._previous_modes.get(area_id, MODE_IDLE)
             q_act = (
@@ -1582,7 +1588,7 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         step = state.attributes.get("target_temp_step")
         try:
             step = float(step) if step is not None else None
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             step = None
         if step and step > 0:
             return step / 2, step / 2
@@ -1690,7 +1696,9 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             mold_surface_rh,
             mold_prevention_active_room,
             mold_prevention_temp_delta,
-        ) = await self._evaluate_mold_risk(area_id, sensor_snapshot.current_temp, sensor_snapshot.humidity.value, settings)
+        ) = await self._evaluate_mold_risk(
+            area_id, sensor_snapshot.current_temp, sensor_snapshot.humidity.value, settings
+        )
 
         sleep_device_status = inspect_sleep_device_state(self.hass, room.get("sleep_device"))
         sleep_device_heating = bool(sleep_device_status and sleep_device_status.get("heating_active"))
@@ -2510,7 +2518,9 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 override_active=is_override_active(room),
             )
             outdoor_temp = (
-                self.outdoor_temp_effective if self.outdoor_temp_effective is not None else DEFAULT_OUTDOOR_TEMP_FALLBACK
+                self.outdoor_temp_effective
+                if self.outdoor_temp_effective is not None
+                else DEFAULT_OUTDOOR_TEMP_FALLBACK
             )
             return is_mpc_active(
                 self._model_manager,
@@ -2719,7 +2729,9 @@ class RoomMindCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         eids = get_all_entity_ids(room.get("devices", []))
         if not eids:
             return False
-        expected_hvac = ("heat", "heat_cool", "auto") if commanded_mode == MODE_HEATING else ("cool", "heat_cool", "auto")
+        expected_hvac = (
+            ("heat", "heat_cool", "auto") if commanded_mode == MODE_HEATING else ("cool", "heat_cool", "auto")
+        )
         for eid in eids:
             obs = self._hvac_output_observer.read_climate(eid)
             if obs.assumed_state or obs.hvac_mode not in expected_hvac:

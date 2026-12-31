@@ -30,9 +30,7 @@ def compute_anyone_home(hass: HomeAssistant, settings: dict) -> bool:
     return not is_presence_away(hass, {}, settings)
 
 
-def validate_no_own_entities(
-    config: dict, own_prefix: str, *, registry: er.EntityRegistry | None = None
-) -> str | None:
+def validate_no_own_entities(config: dict, own_prefix: str, *, registry: er.EntityRegistry | None = None) -> str | None:
     """Reject room policy entities used as physical inputs or actuators."""
 
     def is_own(entity_id: str) -> bool:

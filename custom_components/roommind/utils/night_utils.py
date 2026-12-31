@@ -185,7 +185,9 @@ def apply_sleep_ramp_to_targets(
         return targets
     return TargetTemps(
         heat=(targets.heat - ramp_c if targets.heat is not None and ramp_c > 0 else targets.heat),
-        cool=(targets.cool + effective_cool_ramp if targets.cool is not None and effective_cool_ramp > 0 else targets.cool),
+        cool=(
+            targets.cool + effective_cool_ramp if targets.cool is not None and effective_cool_ramp > 0 else targets.cool
+        ),
     )
 
 

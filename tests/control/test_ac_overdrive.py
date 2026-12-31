@@ -152,12 +152,8 @@ def test_mpc_optimizer_penalizes_active_heating_overshoot_inside_deadband() -> N
     model = RCModel(C=1.0, U=0.025, Q_heat=13.0, Q_cool=1.0)
     opt_sym = MPCOptimizer(model=model, w_overshoot_multiplier=1.0)
     opt_asym = MPCOptimizer(model=model, w_overshoot_multiplier=2.5)
-    c_sym = opt_sym._evaluate_action(
-        MODE_HEATING, 23.0, 2.0, 23.0, 26.0, [2.0] * 6, [23.0] * 6, [26.0] * 6, 5.0
-    )
-    c_asym = opt_asym._evaluate_action(
-        MODE_HEATING, 23.0, 2.0, 23.0, 26.0, [2.0] * 6, [23.0] * 6, [26.0] * 6, 5.0
-    )
+    c_sym = opt_sym._evaluate_action(MODE_HEATING, 23.0, 2.0, 23.0, 26.0, [2.0] * 6, [23.0] * 6, [26.0] * 6, 5.0)
+    c_asym = opt_asym._evaluate_action(MODE_HEATING, 23.0, 2.0, 23.0, 26.0, [2.0] * 6, [23.0] * 6, [26.0] * 6, 5.0)
     assert c_asym > c_sym
 
 
@@ -197,11 +193,31 @@ def test_record_dead_time_episode_guardrails_and_manual_precedence() -> None:
     eid = "climate.tcl_air_conditioner_2"
 
     # Reject window open, unstable pre-slope, low progress, mode change, out-of-range lag
-    assert mgr.record_dead_time_episode(eid, heating=True, measured_lag_min=6.0, progress_c=2.0, window_open=True).dead_time_heat_min is None
-    assert mgr.record_dead_time_episode(eid, heating=True, measured_lag_min=6.0, progress_c=2.0, mode_changed=True).dead_time_heat_min is None
-    assert mgr.record_dead_time_episode(eid, heating=True, measured_lag_min=6.0, progress_c=2.0, pre_slope_c_per_min=0.05).dead_time_heat_min is None
-    assert mgr.record_dead_time_episode(eid, heating=True, measured_lag_min=6.0, progress_c=0.4).dead_time_heat_min is None
-    assert mgr.record_dead_time_episode(eid, heating=True, measured_lag_min=15.0, progress_c=2.0).dead_time_heat_min is None
+    assert (
+        mgr.record_dead_time_episode(
+            eid, heating=True, measured_lag_min=6.0, progress_c=2.0, window_open=True
+        ).dead_time_heat_min
+        is None
+    )
+    assert (
+        mgr.record_dead_time_episode(
+            eid, heating=True, measured_lag_min=6.0, progress_c=2.0, mode_changed=True
+        ).dead_time_heat_min
+        is None
+    )
+    assert (
+        mgr.record_dead_time_episode(
+            eid, heating=True, measured_lag_min=6.0, progress_c=2.0, pre_slope_c_per_min=0.05
+        ).dead_time_heat_min
+        is None
+    )
+    assert (
+        mgr.record_dead_time_episode(eid, heating=True, measured_lag_min=6.0, progress_c=0.4).dead_time_heat_min is None
+    )
+    assert (
+        mgr.record_dead_time_episode(eid, heating=True, measured_lag_min=15.0, progress_c=2.0).dead_time_heat_min
+        is None
+    )
 
     # Accept clean heating episode (6.0 min) and cooling episode (3.0 min) independently
     st = mgr.record_dead_time_episode(eid, heating=True, measured_lag_min=6.0, progress_c=2.4)
@@ -222,7 +238,14 @@ def test_record_dead_time_episode_guardrails_and_manual_precedence() -> None:
     assert diag_learned["dead_time_min"] == 7.0
 
     _, diag_manual = mgr.plan_setpoint(
-        eid, target_c=23.0, room_temp_c=22.0, ac_internal_temp_c=26.0, demand=1.0, heating=True, limit_c=30.0, dead_time_minutes=4.5
+        eid,
+        target_c=23.0,
+        room_temp_c=22.0,
+        ac_internal_temp_c=26.0,
+        demand=1.0,
+        heating=True,
+        limit_c=30.0,
+        dead_time_minutes=4.5,
     )
     assert diag_manual["dead_time_source"] == "manual"
     assert diag_manual["dead_time_min"] == 4.5
@@ -295,51 +318,123 @@ def test_tracker_rejects_dirty_dead_time_episodes_and_mid_run_restart() -> None:
 
     # First observation already heating (simulates HA restart mid-run)
     tracker.observe(
-        area_id="wo_shi", entity_id=eid, room_temp_c=16.0, active_mode="heating", window_open=False, now_ts=0.0, overdrive_manager=mgr
+        area_id="wo_shi",
+        entity_id=eid,
+        room_temp_c=16.0,
+        active_mode="heating",
+        window_open=False,
+        now_ts=0.0,
+        overdrive_manager=mgr,
     )
     tracker.observe(
-        area_id="wo_shi", entity_id=eid, room_temp_c=17.5, active_mode="heating", window_open=False, now_ts=600.0, overdrive_manager=mgr
+        area_id="wo_shi",
+        entity_id=eid,
+        room_temp_c=17.5,
+        active_mode="heating",
+        window_open=False,
+        now_ts=600.0,
+        overdrive_manager=mgr,
     )
     assert mgr.get_state(eid).dead_time_heat_min is None
 
     # Steady idle baseline then window opens mid-run
     for ts in (700.0, 820.0, 940.0, 1060.0):
         tracker.observe(
-            area_id="wo_shi", entity_id=eid, room_temp_c=16.0, active_mode=None, window_open=False, now_ts=ts, overdrive_manager=mgr
+            area_id="wo_shi",
+            entity_id=eid,
+            room_temp_c=16.0,
+            active_mode=None,
+            window_open=False,
+            now_ts=ts,
+            overdrive_manager=mgr,
         )
     tracker.observe(
-        area_id="wo_shi", entity_id=eid, room_temp_c=16.0, active_mode="heating", window_open=False, now_ts=1180.0, overdrive_manager=mgr
+        area_id="wo_shi",
+        entity_id=eid,
+        room_temp_c=16.0,
+        active_mode="heating",
+        window_open=False,
+        now_ts=1180.0,
+        overdrive_manager=mgr,
     )
     tracker.observe(
-        area_id="wo_shi", entity_id=eid, room_temp_c=16.4, active_mode="heating", window_open=True, now_ts=1300.0, overdrive_manager=mgr
+        area_id="wo_shi",
+        entity_id=eid,
+        room_temp_c=16.4,
+        active_mode="heating",
+        window_open=True,
+        now_ts=1300.0,
+        overdrive_manager=mgr,
     )
     tracker.observe(
-        area_id="wo_shi", entity_id=eid, room_temp_c=17.2, active_mode="heating", window_open=False, now_ts=1420.0, overdrive_manager=mgr
+        area_id="wo_shi",
+        entity_id=eid,
+        room_temp_c=17.2,
+        active_mode="heating",
+        window_open=False,
+        now_ts=1420.0,
+        overdrive_manager=mgr,
     )
     assert mgr.get_state(eid).dead_time_heat_min is None
 
     # Reset idle, then mode switches heating -> cooling mid-run
     tracker.observe(
-        area_id="wo_shi", entity_id=eid, room_temp_c=16.0, active_mode=None, window_open=False, now_ts=1500.0, overdrive_manager=mgr
+        area_id="wo_shi",
+        entity_id=eid,
+        room_temp_c=16.0,
+        active_mode=None,
+        window_open=False,
+        now_ts=1500.0,
+        overdrive_manager=mgr,
     )
     tracker.observe(
-        area_id="wo_shi", entity_id=eid, room_temp_c=16.0, active_mode="heating", window_open=False, now_ts=1620.0, overdrive_manager=mgr
+        area_id="wo_shi",
+        entity_id=eid,
+        room_temp_c=16.0,
+        active_mode="heating",
+        window_open=False,
+        now_ts=1620.0,
+        overdrive_manager=mgr,
     )
     tracker.observe(
-        area_id="wo_shi", entity_id=eid, room_temp_c=16.0, active_mode="cooling", window_open=False, now_ts=1740.0, overdrive_manager=mgr
+        area_id="wo_shi",
+        entity_id=eid,
+        room_temp_c=16.0,
+        active_mode="cooling",
+        window_open=False,
+        now_ts=1740.0,
+        overdrive_manager=mgr,
     )
     tracker.observe(
-        area_id="wo_shi", entity_id=eid, room_temp_c=17.2, active_mode="heating", window_open=False, now_ts=1860.0, overdrive_manager=mgr
+        area_id="wo_shi",
+        entity_id=eid,
+        room_temp_c=17.2,
+        active_mode="heating",
+        window_open=False,
+        now_ts=1860.0,
+        overdrive_manager=mgr,
     )
     assert mgr.get_state(eid).dead_time_heat_min is None
 
     # Strong pre-start cooling drift (-0.5C in 10m = -0.05 C/min) must be rejected
     for ts, temp in [(2000.0, 17.0), (2300.0, 16.75), (2600.0, 16.5)]:
         tracker.observe(
-            area_id="wo_shi", entity_id=eid, room_temp_c=temp, active_mode=None, window_open=False, now_ts=ts, overdrive_manager=mgr
+            area_id="wo_shi",
+            entity_id=eid,
+            room_temp_c=temp,
+            active_mode=None,
+            window_open=False,
+            now_ts=ts,
+            overdrive_manager=mgr,
         )
     for ts, temp in [(2720.0, 16.5), (2840.0, 16.5), (2960.0, 16.9), (3080.0, 17.6)]:
         tracker.observe(
-            area_id="wo_shi", entity_id=eid, room_temp_c=temp, active_mode="heating", window_open=False, now_ts=ts, overdrive_manager=mgr
+            area_id="wo_shi",
+            entity_id=eid,
+            room_temp_c=temp,
+            active_mode="heating",
+            window_open=False,
+            now_ts=ts,
+            overdrive_manager=mgr,
         )
     assert mgr.get_state(eid).dead_time_heat_min is None

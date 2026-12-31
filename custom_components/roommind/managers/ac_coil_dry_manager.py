@@ -472,19 +472,19 @@ class AcCoilDryManager:
                 continue
             try:
                 wet = float(raw.get("wet_seconds", 0.0))
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 wet = 0.0
             phase_until = raw.get("phase_until")
             if phase_until is not None:
                 try:
                     phase_until = float(phase_until)
-                except (TypeError, ValueError):
+                except TypeError, ValueError:
                     phase_until = None
             expires_at = raw.get("expires_at")
             if expires_at is not None:
                 try:
                     expires_at = float(expires_at)
-                except (TypeError, ValueError):
+                except TypeError, ValueError:
                     expires_at = None
             st = CoilDryState(
                 wet_seconds=wet,

@@ -106,9 +106,7 @@ class SensorFusionManager:
             if 5.0 <= dt <= 1800.0:
                 sample = self._clamp(dt, self._CADENCE_MIN_S, self._CADENCE_MAX_S)
                 prev_cad = self._cadences_s.get(entity_id)
-                self._cadences_s[entity_id] = (
-                    sample if prev_cad is None else (0.75 * prev_cad + 0.25 * sample)
-                )
+                self._cadences_s[entity_id] = sample if prev_cad is None else (0.75 * prev_cad + 0.25 * sample)
         self._last_obs_ts[entity_id] = ts_epoch
 
     def observation_from_state(
@@ -186,7 +184,9 @@ class SensorFusionManager:
 
         raw_primary = next((obs.value for obs in observations if obs.is_primary), None)
         primary_obs = next((obs for obs in observations if obs.is_primary), None)
-        primary_is_fresh = primary_obs is not None and primary_obs.age_s <= self._aging_threshold_s(primary_obs.entity_id)
+        primary_is_fresh = primary_obs is not None and primary_obs.age_s <= self._aging_threshold_s(
+            primary_obs.entity_id
+        )
 
         weighted_channels: list[tuple[str, float, float]] = []
         min_age = min(obs.age_s for obs in observations)

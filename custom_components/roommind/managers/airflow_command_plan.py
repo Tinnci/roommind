@@ -69,9 +69,7 @@ def plan_fan_airflow(
 
     preset_modes = [str(item) for item in attrs.get("preset_modes") or []]
     supports_speed = (
-        supports_feature(attrs, FanEntityFeature.SET_SPEED)
-        or attrs.get("percentage") is not None
-        or not preset_modes
+        supports_feature(attrs, FanEntityFeature.SET_SPEED) or attrs.get("percentage") is not None or not preset_modes
     )
     policy_pct: int | None = None
     policy_preset: str | None = None

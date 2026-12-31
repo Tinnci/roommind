@@ -18,7 +18,9 @@ from ..utils.sleep_device import (
 if TYPE_CHECKING:
     from ..coordinator import RoomMindCoordinator
 
-_HARDWARE_ACTIONS = frozenset({"pre_warm", "sleep_now", "set_gears", "toggle_power", "toggle_sleep_switch", "sync_curve"})
+_HARDWARE_ACTIONS = frozenset(
+    {"pre_warm", "sleep_now", "set_gears", "toggle_power", "toggle_sleep_switch", "sync_curve"}
+)
 _HARDWARE_ONLY_ACTIONS = frozenset({"set_gears", "toggle_power", "toggle_sleep_switch", "sync_curve"})
 
 
@@ -48,9 +50,13 @@ async def _async_apply_gears(
         return
     if sleep_dev.get("power_entity"):
         if turn_on and (gear_a > 0 or gear_b > 0):
-            await _async_call_service(hass, "switch", "turn_on", {"entity_id": sleep_dev["power_entity"]}, context=context)
+            await _async_call_service(
+                hass, "switch", "turn_on", {"entity_id": sleep_dev["power_entity"]}, context=context
+            )
         elif gear_a == 0 and gear_b == 0 and not turn_on:
-            await _async_call_service(hass, "switch", "turn_off", {"entity_id": sleep_dev["power_entity"]}, context=context)
+            await _async_call_service(
+                hass, "switch", "turn_off", {"entity_id": sleep_dev["power_entity"]}, context=context
+            )
     if sleep_dev.get("gears_entity"):
         await _async_call_service(
             hass,

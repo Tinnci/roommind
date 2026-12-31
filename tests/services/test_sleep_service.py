@@ -83,7 +83,10 @@ async def test_sleep_service_pre_warm_sleep_now_skip_clear_and_gears() -> None:
     hass.services.async_call.reset_mock()
     await async_execute_sleep_action(hass, room, "bedroom", {"action": "sleep_now"}, coordinator=coordinator)
     coordinator.set_tonight_sleep_override.assert_called_with("bedroom", "sleep")
-    assert any(c.args[:3] == ("switch", "turn_on", {"entity_id": "switch.blanket_sleep"}) for c in hass.services.async_call.await_args_list)
+    assert any(
+        c.args[:3] == ("switch", "turn_on", {"entity_id": "switch.blanket_sleep"})
+        for c in hass.services.async_call.await_args_list
+    )
 
     hass.services.async_call.reset_mock()
     await async_execute_sleep_action(hass, room, "bedroom", {"action": "skip_tonight"}, coordinator=coordinator)

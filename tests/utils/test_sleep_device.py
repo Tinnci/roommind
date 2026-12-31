@@ -157,23 +157,17 @@ async def test_prepare_control_target_plan_applies_coupled_offset_only_when_heat
         "sleep_prewake_minutes": 30,
     }
     ts_sleep = datetime(2026, 11, 25, 23, 30, tzinfo=dt_util.DEFAULT_TIME_ZONE).timestamp()
-    plan_off = await prepare_control_target_plan(
-        hass, room, {}, now=ts_sleep, sleep_device_heating=False
-    )
+    plan_off = await prepare_control_target_plan(hass, room, {}, now=ts_sleep, sleep_device_heating=False)
     assert plan_off.sleep_phase == "sleep"
     assert plan_off.coupled_offset_active is False
     assert plan_off.targets.heat == pytest.approx(20.5)
 
-    plan_on = await prepare_control_target_plan(
-        hass, room, {}, now=ts_sleep, sleep_device_heating=True
-    )
+    plan_on = await prepare_control_target_plan(hass, room, {}, now=ts_sleep, sleep_device_heating=True)
     assert plan_on.sleep_phase == "sleep"
     assert plan_on.coupled_offset_active is True
     assert plan_on.targets.heat == pytest.approx(19.0)
 
     ts_prewake = datetime(2026, 11, 26, 6, 45, tzinfo=dt_util.DEFAULT_TIME_ZONE).timestamp()
-    plan_prewake = await prepare_control_target_plan(
-        hass, room, {}, now=ts_prewake, sleep_device_heating=True
-    )
+    plan_prewake = await prepare_control_target_plan(hass, room, {}, now=ts_prewake, sleep_device_heating=True)
     assert plan_prewake.sleep_phase == "pre_wake"
     assert plan_prewake.targets.heat == pytest.approx(21.0)

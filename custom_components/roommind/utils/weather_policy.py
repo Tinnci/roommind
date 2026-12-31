@@ -80,9 +80,7 @@ def evaluate_weather_advisory(
         (next_24h_min is not None and next_24h_min <= 2.0)
         or (out_t is not None and next_24h_min is not None and (out_t - next_24h_min) >= 6.0)
     )
-    dry_air_risk = bool(
-        (out_dp is not None and out_dp <= -2.0) or (min_hum_24h is not None and min_hum_24h < 35.0)
-    )
+    dry_air_risk = bool((out_dp is not None and out_dp <= -2.0) or (min_hum_24h is not None and min_hum_24h < 35.0))
     humidity_risk = bool(
         (out_rh is not None and out_rh >= 70.0)
         or (max_hum_24h is not None and max_hum_24h >= 75.0)

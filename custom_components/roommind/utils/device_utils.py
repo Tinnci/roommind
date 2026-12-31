@@ -65,6 +65,7 @@ class CoilDryConfig(NamedTuple):
     min_cooling_minutes: int
     drain_minutes: int
 
+
 # Active HVAC modes that indicate real device capabilities.
 _ACTIVE_HVAC_MODES = {"heat", "cool", "heat_cool", "auto"}
 

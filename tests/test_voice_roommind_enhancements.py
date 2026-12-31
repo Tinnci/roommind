@@ -111,9 +111,7 @@ def test_comfort_entity_exposes_honest_estimated_hvac_action_and_sleep_phase():
     coordinator = MagicMock()
     coordinator.last_update_success = True
     coordinator.get_tonight_sleep_override = MagicMock(return_value="pre_warm")
-    coordinator.hass.states.get = MagicMock(
-        return_value=SimpleNamespace(state="heat", attributes={})
-    )
+    coordinator.hass.states.get = MagicMock(return_value=SimpleNamespace(state="heat", attributes={}))
     store = MagicMock()
     store.get_room.return_value = {
         "climate_mode": "heat_only",

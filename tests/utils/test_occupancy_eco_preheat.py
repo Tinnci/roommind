@@ -45,11 +45,15 @@ def test_is_room_vacant_requires_enabled_sensors_and_delay():
     assert is_room_vacant(hass, {**room, "occupancy_eco_enabled": False}, now_ts) is False
 
     # One sensor still within delay -> not vacant
-    states["binary_sensor.occ_2"] = _make_state("binary_sensor.occ_2", "off", last_changed=now_dt - timedelta(minutes=5))
+    states["binary_sensor.occ_2"] = _make_state(
+        "binary_sensor.occ_2", "off", last_changed=now_dt - timedelta(minutes=5)
+    )
     assert is_room_vacant(hass, room, now_ts) is False
 
     # One sensor active -> not vacant
-    states["binary_sensor.occ_2"] = _make_state("binary_sensor.occ_2", "on", last_changed=now_dt - timedelta(minutes=25))
+    states["binary_sensor.occ_2"] = _make_state(
+        "binary_sensor.occ_2", "on", last_changed=now_dt - timedelta(minutes=25)
+    )
     assert is_room_vacant(hass, room, now_ts) is False
 
 

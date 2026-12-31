@@ -163,7 +163,9 @@ def test_suggest_area_entities_filters_appliance_diagnostic_and_outdoor_temps(mo
     }
     entity_reg = SimpleNamespace(entities=entries)
     devices_map = {
-        "dev_waterheater": SimpleNamespace(area_id="can_ting", name="米家智能恒温燃气热水器16L S10", model="xiaomi.waterheater.ymm5"),
+        "dev_waterheater": SimpleNamespace(
+            area_id="can_ting", name="米家智能恒温燃气热水器16L S10", model="xiaomi.waterheater.ymm5"
+        ),
         "dev_purifier": SimpleNamespace(area_id="can_ting", name="小米台式净饮机", model="chunmi.ysj.tsa1"),
         "dev_ac2": SimpleNamespace(area_id="wo_shi_2", name="TCL AC", model="KFRd-35G"),
     }

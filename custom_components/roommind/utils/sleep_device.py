@@ -14,7 +14,7 @@ def clamp_gear(value: Any) -> int:
     """Clamp blanket gear level into [0, 6]."""
     try:
         gear = int(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return 0
     return max(0, min(6, gear))
 
@@ -213,12 +213,7 @@ def inspect_sleep_device_state(
 
     heating_active = bool(
         fault_ok
-        and (
-            power_on
-            or sleep_switch_on
-            or (gear_a is not None and gear_a > 0)
-            or (gear_b is not None and gear_b > 0)
-        )
+        and (power_on or sleep_switch_on or (gear_a is not None and gear_a > 0) or (gear_b is not None and gear_b > 0))
     )
 
     return {

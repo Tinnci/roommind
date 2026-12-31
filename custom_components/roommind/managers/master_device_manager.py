@@ -295,4 +295,6 @@ class MasterDeviceManager:
                 context=make_roommind_context(),
             )
         except Exception:  # noqa: BLE001
-            _LOGGER.warning("Master group '%s': action script '%s' failed", group.name, group.action_script, exc_info=True)
+            _LOGGER.warning(
+                "Master group '%s': action script '%s' failed", group.name, group.action_script, exc_info=True
+            )

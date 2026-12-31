@@ -1575,7 +1575,9 @@ class MPCController:
                     )
                 )
         if resolved != data["hvac_mode"]:
-            _LOGGER.debug("Area '%s': device '%s' resolved '%s' -> '%s'", self._area_id, eid, data["hvac_mode"], resolved)
+            _LOGGER.debug(
+                "Area '%s': device '%s' resolved '%s' -> '%s'", self._area_id, eid, data["hvac_mode"], resolved
+            )
             data = {**data, "hvac_mode": resolved}
         return data, None
 
@@ -1698,7 +1700,11 @@ class MPCController:
             if early is not None:
                 return early
             assert bounded_data is not None
-            data = _normalize_temperature_payload(state, bounded_data, temp_intent, hass=self.hass) if state else bounded_data
+            data = (
+                _normalize_temperature_payload(state, bounded_data, temp_intent, hass=self.hass)
+                if state
+                else bounded_data
+            )
 
         if self._is_redundant_command(eid, state, service, data):
             return self._record_dispatch_result(
